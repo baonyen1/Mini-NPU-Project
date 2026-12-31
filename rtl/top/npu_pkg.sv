@@ -24,17 +24,17 @@ package npu_pkg;
   localparam int unsigned KMAX       = 1024;   // largest K in int8 elements
   localparam int unsigned FIFO_DEPTH = 8;      // command FIFO entries
 
-  localparam logic [31:0] DTCM_BASE  = 32'h0001_0000;
-  localparam int unsigned DTCM_BYTES = 65536;
+  localparam logic [31:0] DTCM_BASE  = 32'h0004_0000;   // a multiple of DTCM_BYTES, clear of SIM MMIO
+  localparam int unsigned DTCM_BYTES = 131072;           // 128 KB
 
   // ---- derived geometry (6.2, 7.1) -------------------------------------------
   localparam int unsigned QUAD_BYTES  = 16;                    // 4 words x 4 lanes = one 128-bit entry
   localparam int unsigned PORT_B_W    = 8 * QUAD_BYTES;        // 128: DTCM port B and WBUF/IBUF entry width
   localparam int unsigned BUF_DEPTH   = KMAX / K_DOT;          // 256 quads per WBUF / IBUF
   localparam int unsigned BUF_IDX_W   = $clog2(BUF_DEPTH);     // 8
-  localparam int unsigned DTCM_QUADS  = DTCM_BYTES / QUAD_BYTES; // 4096
-  localparam int unsigned WORD_ADDR_W = $clog2(DTCM_BYTES / 4); // 14: DTCM port A word index a_addr[13:0]
-  localparam int unsigned QUAD_ADDR_W = $clog2(DTCM_QUADS);    // 12: b_addr[11:0]
+  localparam int unsigned DTCM_QUADS  = DTCM_BYTES / QUAD_BYTES; // 8192
+  localparam int unsigned WORD_ADDR_W = $clog2(DTCM_BYTES / 4); // 15: DTCM port A word index a_addr[14:0]
+  localparam int unsigned QUAD_ADDR_W = $clog2(DTCM_QUADS);    // 13: b_addr[12:0]
   localparam int unsigned RD_IDX_W    = $clog2(PE_ROWS * PE_COLS); // 4: rd_idx[3:0], idx = 4*i + j
 
   // ---- 7.1 command op, cmd_op[1:0] -------------------------------------------

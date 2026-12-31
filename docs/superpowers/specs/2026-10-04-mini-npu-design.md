@@ -16,7 +16,7 @@ Build a small NPU with these parts:
 
 1. The team's existing 5-stage RV32I core, extended to **RV32IM + Zicsr + Zifencei + Zbb**.
 2. Four custom instructions: **LOAD_WEIGHT, LOAD_INPUT, COMPUTE, READ_RESULT**. They dispatch through a command FIFO to a decoupled **int8 outer-product MAC engine of N×M×K = 4×4×4** (16 PEs, each a 4-way dot product: 64 MAC/cycle), the same parameterisation CoralNPU uses at 8×8×4.
-3. A **64 KB DTCM** of 4 banks × 32 bit, shared by the core (port A, 32 bit) and the engine (port B, 128 bit, read-only).
+3. A **128 KB DTCM** (D34) of 4 banks × 32 bit, shared by the core (port A, 32 bit) and the engine (port B, 128 bit, read-only).
 4. **Module-level clock gating** of the MAC engine. The design is built twice: **D0** without gating and **D1** with gating.
 
 All of it is verified with a self-built **SystemVerilog UVM** environment. It must run a **784-64-32-10 int8 MLP on MNIST** with outputs bit-exact against `golden_int8.py`.
@@ -64,7 +64,7 @@ All of it is verified with a self-built **SystemVerilog UVM** environment. It mu
 | D3 | Work is split by subsystem. **Track A** (Tấn): core and `core_env`. **Track B** (Bảo): MAC engine, `dtcm_dp` and `mac_env`. Both tracks share the SoC integration and `soc_env`. | Parallel work with a clean interface. |
 | D4 | "Coral, scaled down": the engine fetches operands from DTCM by itself into operand buffers, then accumulates into one 4×4 tile. | Mirrors Coral: `vle8` → vector regs → `vtmms` → tile → `vtmv`. |
 | D5 | Signed int8 × signed int8 → int32 accumulate. **Overflow wraps** (two's complement). | Matches `int32_t` in the C golden. ReLU outputs lie in [0,127], so signed covers them. |
-| D6 | The whole model lives in a 64 KB DTCM. No DMA. Closes open item 3. | Layout needs 56,816 B (§9.2). |
+| D6 | The whole model lives in the DTCM (64 KB when decided, 128 KB since D34). No DMA. Closes open item 3. | Layout needs 56,816 B (§9.2). |
 | D7 | Data is loaded by backdoor `$readmemh` first. Closes open item 4. | Simplest working path. Frontdoor loading is thesis work. |
 | D8 | Golden ↔ scoreboard: DPI-C at block and system level; file comparison for MNIST. Closes open item 5. | Random tests need on-the-fly prediction. MNIST already has a Python golden. |
 | D10 | Engine geometry **N×M×K = 4×4×4**: each PE computes a dot4 per cycle; WBUF/IBUF entries and DTCM port B are 128 bit; K must be a multiple of 4. Team decision 2026-10-15 (option B). | Matches CoralNPU's N×M×K outer-product engine (8×8×4, VDOT = "4 × 8-bit multiplies reduced into 32-bit accumulators"). About 4× fewer engine cycles than 4×4×1, and the longer idle gaps make the D1 result visible on MNIST. |
@@ -83,6 +83,7 @@ All of it is verified with a self-built **SystemVerilog UVM** environment. It mu
 | D22 | Calendar: week 1 is Mon 2026-10-12 to Sun 2026-10-18, and week *N* starts 7(*N*−1) days later. Phase 1 (weeks 1–4) ends Sun 2026-11-08, Phase 2 (5–9) Sun 2026-12-13, Phase 3 (10–12) Sun 2027-01-03, Phase 4 (13–16) Sun 2027-01-31. Recorded 2026-10-28 by Bảo; Tấn confirms. | The plans count in weeks but no document gave a date for week 1. With this calendar the week-2 freeze and W2-1 were due Sun 2026-10-25 and Task 11 (weeks 3–4) is due Sun 2026-11-08. |
 | D23 | Error-bit set vs W1C clear in the same cycle (§6.4): **the hardware set wins**. If CHECK sets an error bit in the cycle where a `csr_we` write to `npu_status` has that bit's W1C bit at 1, the bit is 1 after the edge; the W1C still clears every other bit it names. Per bit: `err_next = set \| (err & ~(csr_we && csr_addr == 0x7C0 && csr_wdata[bit]))`. Decided 2026-11-05 by Bảo; §6 is frozen, so it takes effect with Tấn's signature here: ☐ Tấn. | §6.4 did not say which wins. Set-wins never loses an error: firmware that clears and then reads `npu_status` sees the new error. Clear-wins would drop an error raised in that one cycle. Neither rule follows program order: the command in CHECK was pushed by an instruction older than the CSR write (the core writes engine CSRs in EX and pushes in MEM), and `npu_ref`/`rv_iss` apply each command at its push, so in the models the younger W1C always clears that error. The RTL raises it later, in CHECK, after a W1C issued meanwhile, whichever rule is chosen; this follows from §6.3 rule 4 (READ_RESULT is the only barrier). Consequence for Phase 2: a model that applies a command when it is pushed (`npu_ref` as `rv_iss` calls it in `soc_env`) matches the `npu_status` error bits only once the engine has drained, so such a predictor compares them only then. `mac_env` applies each command when the engine pops it in CHECK, with a CSR write of the same cycle before it, and compares `npu_status` at any time (2026-11-07). D23 changes no core behaviour and no model code; it binds the RTL (Task 11 stage 5). Test: Task 11 `t_w1c` (set and clear in the same cycle). |
 | D24 | cg_cmd K bins are contiguous: {0}, [1:7], [8:63], [64:KMAX-1], {KMAX}, >KMAX, so every K falls in exactly one bin (§10.5). Decided 2026-11-07 by Bảo (Track B); Tấn informed. | The earlier bins {0, 4, 8–60, 64–KMAX-4, KMAX, >KMAX} left K = 1–3, 5–7, 61–63 and 1021–1023 in no bin, so the §10.3 directed test K = 6 and the corner K = 1022 added no coverage (found by the mac_env review, 2026-11-07). The cell [1:7] × (K mod 4 = 0) is exactly K = 4, so the one-step case is still covered on its own. |
+| D34 | DTCM grows from 64 KB at `0x0001_0000` to **128 KB at `0x0004_0000`** (`0x0004_0000`-`0x0005_FFFF`). Networks are loaded one at a time, each at the DTCM base; firmware `.data`, `.bss` and stack use the upper half (from `0x0005_0000`). §7.1 `b_addr` becomes 13 bits. Decision 2026-12-30 (Bảo); takes effect when Tấn signs, because §4.1 and §7.1 are shared. | Each network needs up to 57 KB of the old 64 KB, which left little room for `.data` and the stack. The base moves because `DTCM_BASE` must be a multiple of `DTCM_BYTES`, and `0x0002_0000` is SIM MMIO. Done before `link.ld` and `crt0.S` exist, so no firmware changes. |
 
 ### 3.2 Open (the team decides; the default is used if no decision is recorded by the end of week 2)
 
@@ -112,7 +113,7 @@ All of it is verified with a self-built **SystemVerilog UVM** environment. It mu
                  │                └───────┬──────────────────────────┘      │
                  │   LSU (port A, 32b R/W) │ port B (128b, read-only)       │
                  │          ▼             ▼                                 │
-                 │     DTCM 64 KB, 4 banks × 32b, 0x0001_0000             │
+                 │     DTCM 128 KB, 4 banks × 32b, 0x0004_0000            │
                  │   SIM MMIO 0x0002_0000 (SIM_CTRL, SIM_PUTC) — tb only   │
                  └──────────────────────────────────────────────────────────┘
 ```
@@ -122,7 +123,7 @@ All of it is verified with a self-built **SystemVerilog UVM** environment. It mu
 | Base | Size | Region | Access |
 |---|---|---|---|
 | `0x0000_0000` | 16 KB | ITCM (firmware) | core IF read; backdoor load |
-| `0x0001_0000` | 64 KB | DTCM, 4 banks × 32 bit (bank = word address [1:0]) | port A: core LSU, 32 bit R/W with byte enables; port B: engine, 128 bit (one word from each bank), read-only |
+| `0x0004_0000` | 128 KB | DTCM, 4 banks × 32 bit (bank = word address [1:0]) | port A: core LSU, 32 bit R/W with byte enables; port B: engine, 128 bit (one word from each bank), read-only |
 | `0x0002_0000` | 4 B | `SIM_CTRL` (write-only) | `0x1` PASS, `0x2` FAIL, `0x10` BATCH_DONE, `0x20` MEAS_START, `0x21` MEAS_STOP |
 | `0x0002_0004` | 4 B | `SIM_PUTC` (write-only) | low byte printed to the simulation log |
 
@@ -137,7 +138,7 @@ Any other address is an access fault. Behaviour is decided by the core's existin
 | `KMAX` | 1024 | largest K in int8 elements; WBUF/IBUF depth = KMAX/4 = 256 entries × 128 bit |
 | `FIFO_DEPTH` | 8 | same depth as Coral's command queue |
 | `GATING_EN` | 0 (D0) / 1 (D1) | the only RTL difference between D0 and D1 |
-| `DTCM_BASE`, `DTCM_BYTES` | `0x0001_0000`, 65536 | |
+| `DTCM_BASE`, `DTCM_BYTES` | `0x0004_0000`, 131072 | D34; the base must be a multiple of the size |
 
 ## 5. Scalar core extensions (Track A)
 
@@ -254,7 +255,7 @@ input  csr_we; input [11:0] csr_addr; input [31:0] csr_wdata; output [31:0] csr_
                                               // csr_rdata = f(csr_addr, registered state) only, same cycle; no path from csr_we/csr_wdata; reads have no side effects (D21)
                                               // csr_addr may hold any value in cycles without a CSR instruction; other addresses read 0 and ignore writes (D21)
 // DTCM port B (read-only, 1-cycle latency)
-output b_req; output [11:0] b_addr;           // quad index within DTCM (4096 quads)
+output b_req; output [12:0] b_addr;           // quad index within DTCM (8192 quads, D34)
 input  [127:0] b_rdata;                       // 4 words (bank 0 = bits [31:0]), valid the cycle after b_req
 // clocks
 input clk, rst_n;                             // free clock; rst_n active low, async assert / sync deassert (D18)
@@ -303,6 +304,8 @@ READ_RESULT reads the accumulators combinationally. They hold their value while 
 - ELF → `itcm.hex` / `dtcm.hex` for `$readmemh`.
 
 ### 9.2 DTCM layout (4-image batch)
+
+The addresses below were computed for the old base `0x0001_0000`. Since D34 add `0x0003_0000` to each; the offsets do not change.
 
 | Symbol | Content | Words | Bytes | Address range |
 |---|---|---|---|---|

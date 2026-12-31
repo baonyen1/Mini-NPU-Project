@@ -5,7 +5,7 @@
 // Verdict lines: "RESULT: PASS" or a $fatal with the first mismatch.
 //
 // Tests (names follow the plan): dtcm_last_word, dtcm_port_b_quad, plus byte enables, latency,
-// read-before-write, no aliasing over all 16384 words, concurrent ports, and the backdoor load
+// read-before-write, no aliasing over all 32768 words, concurrent ports, and the backdoor load
 // (+DTCM=<file>; without the plusarg the memory must read as zero).
 // Waived for this testbench only: loop counters and helper arguments are plain ints, the DUT ports
 // are 12/14 bits wide, so truncation and unused upper bits are deliberate.
@@ -75,7 +75,7 @@ module dtcm_dp_tb;
         // ---- zero-init, or the backdoor file ---------------------------------------------
         @(posedge clk); #1;
         if ($test$plusargs("DTCM")) begin
-            // the Makefile writes: words 0..39 = 0x1000_0000 + w, word 16383 = 0xCAFE_F00D, rest 0
+            // the Makefile writes: words 0..39 = 0x1000_0000 + w, word 32767 = 0xCAFE_F00D, rest 0
             for (int w = 0; w < 40; w++) begin
                 a_read(w, r32);
                 expect32($sformatf("backdoor word %0d via A", w), r32, 32'h1000_0000 + w);
@@ -86,7 +86,7 @@ module dtcm_dp_tb;
             b_read(1, r128);                         // quad 1 = words 4..7
             expect128("backdoor quad 1 via B", r128,
                       {32'h1000_0007, 32'h1000_0006, 32'h1000_0005, 32'h1000_0004});
-            b_read(DTCM_QUADS - 1, r128);            // last quad = words 16380..16383
+            b_read(DTCM_QUADS - 1, r128);            // last quad = words 32764..32767
             expect128("backdoor last quad via B", r128, {32'hCAFE_F00D, 96'b0});
             a_read(40, r32);
             expect32("backdoor: first unloaded word is zero", r32, 32'b0);
@@ -100,7 +100,7 @@ module dtcm_dp_tb;
             expect128("zero-init last quad", r128, 128'b0);
         end
 
-        // ---- dtcm_last_word: store and load at 0x0001_FFFC ---------------------------------
+        // ---- dtcm_last_word: store and load at 0x0005_FFFC ---------------------------------
         a_write(WORDS - 1, 32'hDEAD_BEEF);
         a_read(WORDS - 1, r32);
         expect32("dtcm_last_word", r32, 32'hDEAD_BEEF);
@@ -108,7 +108,7 @@ module dtcm_dp_tb;
         a_read(0, r32);        expect32("word 0", r32, 32'h0BAD_F00D);
         a_read(WORDS - 1, r32);expect32("last word untouched by word 0", r32, 32'hDEAD_BEEF);
 
-        // ---- dtcm_port_b_quad: stores to 0x0001_0010..0x0001_001C, read quad 1 on port B ----
+        // ---- dtcm_port_b_quad: stores to 0x0004_0010..0x0004_001C, read quad 1 on port B ----
         b_read(0, q0_before);                              // quad 0, whatever the backdoor loaded
         for (int i = 0; i < 4; i++) a_write(4 + i, 32'h1111_1111 * (i + 1));
         b_read(1, r128);

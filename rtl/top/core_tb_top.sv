@@ -5,7 +5,7 @@
 //
 // Memory map (spec 4.1)
 //   0x0000_0000  16 KB  ITCM            instruction fetch only
-//   0x0001_0000  64 KB  DTCM            rtl/mem/dtcm_dp.sv, port A (port B unused: no engine here)
+//   0x0004_0000  128 KB DTCM            rtl/mem/dtcm_dp.sv, port A (port B unused: no engine here)
 //   0x0002_0000   4 B   SIM_CTRL        write-only: 0x1 PASS, 0x2 FAIL, 0x10 BATCH_DONE,
 //                                       0x20 MEAS_START, 0x21 MEAS_STOP
 //   0x0002_0004   4 B   SIM_PUTC        write-only: the low byte is printed
@@ -19,6 +19,7 @@ module core_tb_top (
     input  logic reset,          // active high, like the core
     output logic sim_done        // one cycle after a SIM_CTRL PASS/FAIL write
 );
+    localparam int unsigned DTCM_OFS_W = $clog2(npu_pkg::DTCM_BYTES);
     localparam logic [31:0] SIM_CTRL = 32'h0002_0000;
     localparam logic [31:0] SIM_PUTC = 32'h0002_0004;
 
@@ -78,7 +79,7 @@ module core_tb_top (
     // ---- data bus decode
     logic sel_dtcm, dtcm_read_sel_q;
     logic [31:0] dtcm_rdata;
-    assign sel_dtcm = (dmem_addr[31:16] == 16'h0001);
+    assign sel_dtcm = (dmem_addr[31:DTCM_OFS_W] == npu_pkg::DTCM_BASE[31:DTCM_OFS_W]);
 
     // Port B belongs to the engine; the core-only top has no engine, so it stays idle.
     /* verilator lint_off UNUSEDSIGNAL */
@@ -89,7 +90,7 @@ module core_tb_top (
         .clk(clk),
         .a_re(dmem_re && sel_dtcm),
         .a_we(sel_dtcm ? dmem_we : 4'b0000),
-        .a_addr(dmem_addr[15:2]),
+        .a_addr(dmem_addr[DTCM_OFS_W-1:2]),
         .a_wdata(dmem_wdata),
         .a_rdata(dtcm_rdata),
         .b_req(1'b0),

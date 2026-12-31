@@ -11,7 +11,7 @@
     .equ SIM_CTRL,   0x00020000
     .equ SIM_PUTC,   0x00020004
     .equ NPU_STATUS, 0x7C0
-    .equ DTCM_BASE,  0x00010000
+    .equ DTCM_BASE,  0x00040000
 
     .text
     .globl _start

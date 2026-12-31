@@ -31,7 +31,7 @@ WAVE_CYCLES = 58                               # ends just after the divide reti
 # cmd_ready one cycle in four, rd_ready one cycle in four (pattern repeats from reset release).
 PLUSARGS = ("+STUB_READY=0001", "+STUB_RDREADY=0001")
 
-# Each line: instruction, then the extension it exercises. `DM` = DTCM base (0x0001_0000).
+# Each line: instruction, then the extension it exercises. `DM` = DTCM base (0x0004_0000).
 SRC = """.text
     addi x1, x0, -7                 # setup
     addi x2, x0, 3                  # setup

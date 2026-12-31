@@ -29,8 +29,8 @@ Mục lục: [1. Kiến trúc tổng thể](#1-kiến-trúc-tổng-thể) · [2.
 
 | Thuật ngữ | Nghĩa | Trong project |
 |---|---|---|
-| **TCM** (Tightly-Coupled Memory) | SRAM gắn sát lõi, độ trễ cố định, không phải cache. | ITCM 16 KB (lệnh), DTCM 64 KB (dữ liệu). |
-| **ITCM / DTCM** | TCM cho lệnh / cho dữ liệu. | ITCM ở `0x0000_0000`, DTCM ở `0x0001_0000`. |
+| **TCM** (Tightly-Coupled Memory) | SRAM gắn sát lõi, độ trễ cố định, không phải cache. | ITCM 16 KB (lệnh), DTCM 128 KB (dữ liệu). |
+| **ITCM / DTCM** | TCM cho lệnh / cho dữ liệu. | ITCM ở `0x0000_0000`, DTCM ở `0x0004_0000`. |
 | **Cache** | Bộ nhớ đệm tự động chứa dữ liệu hay dùng; độ trễ thay đổi khi miss. | Không dùng. TCM cho độ trễ biết trước, dễ verify. |
 | **Dual-port** | Bộ nhớ có 2 cổng truy cập cùng lúc. | Port A cho core, port B cho engine. |
 | **Bank** | Bộ nhớ chia thành nhiều khối nhỏ để đọc song song. | DTCM 4 bank × 32 bit; port B đọc cả 4 bank một lúc = 128 bit. |

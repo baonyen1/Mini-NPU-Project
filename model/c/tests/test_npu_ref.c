@@ -38,8 +38,9 @@ static void fill(uint32_t byte_addr, uint32_t nwords, uint32_t w)
 }
 
 /* Hand case of the plan: weights at W0, inputs at I0, one quad each. */
-#define W0 0x00010000u
-#define I0 0x00010010u
+#define DTCM_END (NPU_DTCM_BASE + NPU_DTCM_BYTES)   /* one past the last byte */
+#define W0 NPU_DTCM_BASE
+#define I0 (NPU_DTCM_BASE + 0x10u)
 
 /* HAND[4*i + j] = dot(row i, image j). */
 static const int32_t HAND[16] = {
@@ -107,8 +108,8 @@ static const uint32_t OPS3[3] = { NPU_OP_LDW, NPU_OP_LDI, NPU_OP_MAC };
 static const uint32_t LOADS[2] = { NPU_OP_LDW, NPU_OP_LDI };
 
 /* Both buffers = 1024 elements of -128 (K = KMAX). */
-#define BIG_W 0x00010000u
-#define BIG_I 0x00011000u
+#define BIG_W NPU_DTCM_BASE
+#define BIG_I (NPU_DTCM_BASE + 0x1000u)
 static void extremes_setup(void)
 {
     npu_ref_reset();
@@ -166,7 +167,7 @@ static void test_hand_k8_accumulate(void)
                     sum += lane(wm[4 * q + i], t) * lane(im[4 * q + j], t);
             want[4 * i + j] = (uint32_t)sum;
         }
-    const uint32_t WA = 0x00010000u, IA = 0x00010100u;
+    const uint32_t WA = NPU_DTCM_BASE, IA = (NPU_DTCM_BASE + 0x100u);
 
     /* (a) one COMPUTE with K = 8 */
     npu_ref_reset();
@@ -256,7 +257,7 @@ static void test_addr_out_of_range(void)
     for (int o = 0; o < 2; o++) {
         expect_dropped(LOADS[o], 0x0000FFF0u, 4, 0, NPU_ST_ERR_ADDR);   /* just below DTCM */
         expect_dropped(LOADS[o], 0x00000000u, 4, 0, NPU_ST_ERR_ADDR);   /* ITCM, not DTCM */
-        expect_dropped(LOADS[o], 0x0001FFF0u, 8, 0, NPU_ST_ERR_ADDR);   /* runs past the end */
+        expect_dropped(LOADS[o], (DTCM_END - 0x10u), 8, 0, NPU_ST_ERR_ADDR);   /* runs past the end */
         expect_dropped(LOADS[o], 0x00020000u, 4, 0, NPU_ST_ERR_ADDR);   /* starts at the end */
     }
 }
@@ -271,7 +272,7 @@ static void test_last_quad_ok(void)
 {
     for (int o = 0; o < 2; o++) {
         npu_ref_reset();
-        npu_ref_cmd(LOADS[o], 0x0001FFF0u, 4, 0);
+        npu_ref_cmd(LOADS[o], (DTCM_END - 0x10u), 4, 0);
         CHECK_EQ(errs(), 0);
     }
 }
@@ -279,18 +280,18 @@ static void test_last_quad_ok(void)
 static void test_addr_misaligned(void)
 {
     for (int o = 0; o < 2; o++) {
-        expect_dropped(LOADS[o], 0x00010004u, 4, 0, NPU_ST_ERR_ALIGN);
-        expect_dropped(LOADS[o], 0x00010001u, 4, 0, NPU_ST_ERR_ALIGN);
+        expect_dropped(LOADS[o], (NPU_DTCM_BASE + 0x4u), 4, 0, NPU_ST_ERR_ALIGN);
+        expect_dropped(LOADS[o], (NPU_DTCM_BASE + 0x1u), 4, 0, NPU_ST_ERR_ALIGN);
         /* misaligned AND out of range: align is checked first, only it is set */
-        expect_dropped(LOADS[o], 0x0001FFF4u, 8, 0, NPU_ST_ERR_ALIGN);
+        expect_dropped(LOADS[o], (DTCM_END - 0xCu), 8, 0, NPU_ST_ERR_ALIGN);
     }
 }
 
 static void test_k_checked_before_align_and_addr(void)   /* Task 10 Step 3: K, then align, then range */
 {
     for (int o = 0; o < 2; o++) {
-        expect_dropped(LOADS[o], 0x00010004u, 6, 0, NPU_ST_ERR_K);      /* misaligned, K % 4 != 0 */
-        expect_dropped(LOADS[o], 0x00010004u, 1028, 0, NPU_ST_ERR_K);   /* misaligned, K > KMAX */
+        expect_dropped(LOADS[o], (NPU_DTCM_BASE + 0x4u), 6, 0, NPU_ST_ERR_K);      /* misaligned, K % 4 != 0 */
+        expect_dropped(LOADS[o], (NPU_DTCM_BASE + 0x4u), 1028, 0, NPU_ST_ERR_K);   /* misaligned, K > KMAX */
         expect_dropped(LOADS[o], 0xFFFFFFF0u, 6, 0, NPU_ST_ERR_K);      /* out of range, K % 4 != 0 */
         expect_dropped(LOADS[o], 0xFFFFFFF0u, 1028, 0, NPU_ST_ERR_K);   /* out of range, K > KMAX */
     }
@@ -310,9 +311,9 @@ static void test_w1c(void)
 {
     npu_ref_reset();
     npu_ref_cmd(NPU_OP_MAC, 0, 6, 0);                 /* err_k */
-    npu_ref_cmd(NPU_OP_LDW, 0x0001FFF0u, 8, 0);       /* err_addr */
+    npu_ref_cmd(NPU_OP_LDW, (DTCM_END - 0x10u), 8, 0);       /* err_addr */
     npu_ref_cmd(NPU_OP_ILLEGAL, W0, 4, 0);            /* err_illegal */
-    npu_ref_cmd(NPU_OP_LDI, 0x00010004u, 4, 0);       /* err_align */
+    npu_ref_cmd(NPU_OP_LDI, (NPU_DTCM_BASE + 0x4u), 4, 0);       /* err_align */
     CHECK_EQ(errs(), NPU_ERR_MASK);                        /* sticky: all four are set */
 
     npu_ref_csr_write(NPU_CSR_STATUS, 0);             /* writing 0 clears nothing */
@@ -332,7 +333,7 @@ static void test_w1c(void)
 static void test_illegal_wins_over_other_checks(void)
 {
     static const uint32_t ks[]    = { 0, 4, 6, 1028 };
-    static const uint32_t addrs[] = { W0, 0x00010004u, 0xFFFFFFF0u };
+    static const uint32_t addrs[] = { W0, (NPU_DTCM_BASE + 0x4u), 0xFFFFFFF0u };
     for (unsigned a = 0; a < sizeof addrs / sizeof addrs[0]; a++)
         for (unsigned n = 0; n < sizeof ks / sizeof ks[0]; n++) {
             expect_dropped(NPU_OP_ILLEGAL, addrs[a], ks[n], 0, NPU_ST_ERR_ILLEGAL);
@@ -350,7 +351,7 @@ static void test_reset_clears_everything(void)
 {
     hand_setup();
     hand_run();
-    npu_ref_cmd(NPU_OP_LDW, 0x00010004u, 4, 0);          /* leave an error bit set */
+    npu_ref_cmd(NPU_OP_LDW, (NPU_DTCM_BASE + 0x4u), 4, 0);          /* leave an error bit set */
     CHECK_EQ(errs(), NPU_ST_ERR_ALIGN);
 
     npu_ref_reset();
@@ -388,7 +389,7 @@ static void test_reset_clears_everything(void)
  * quads behind it, and COMPUTE reads entries 0..K/4-1 whatever the last K was. */
 static void test_stale_quads_survive_short_load(void)
 {
-    const uint32_t WA = 0x00010000u, IA = 0x00010100u;   /* separate regions */
+    const uint32_t WA = NPU_DTCM_BASE, IA = (NPU_DTCM_BASE + 0x100u);   /* separate regions */
     npu_ref_reset();
     put_word(WA +  0, pack4(1, 1, 1, 1));                /* W quad 0, row 0 */
     put_word(WA + 16, pack4(2, 2, 2, 2));                /* W quad 1, row 0 */

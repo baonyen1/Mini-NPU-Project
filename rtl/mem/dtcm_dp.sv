@@ -1,6 +1,6 @@
 `timescale 1ns / 1ps
 
-// Data tightly-coupled memory, dual port (spec 4.1, plan Task 8): 64 KB at 0x0001_0000,
+// Data tightly-coupled memory, dual port (spec 4.1, plan Task 8): 128 KB at 0x0004_0000,
 // organised as 4 banks x 32 bit. Word address w (a 14-bit index inside the DTCM) lives in
 // bank w[1:0] at row w[13:2]. A 128-bit "quad" is the four words of one row, one from each bank.
 //
@@ -33,7 +33,7 @@ module dtcm_dp
     input  logic [QUAD_ADDR_W-1:0]     b_addr,    // quad index within the DTCM
     output logic [PORT_B_W-1:0]        b_rdata
 );
-    localparam int unsigned WORDS = DTCM_BYTES / 4;     // 16384
+    localparam int unsigned WORDS = DTCM_BYTES / 4;     // 32768
     localparam int unsigned BANKS = 4;
 
     // One array per bank, so a quad is one row of all four (and maps to four RAMs).

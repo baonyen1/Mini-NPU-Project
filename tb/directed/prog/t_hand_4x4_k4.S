@@ -4,8 +4,8 @@
 # SIM_CTRL = 0x1 (PASS); on the first mismatch prints "MISMATCH idx <letter>" ('a' + idx) and
 # writes SIM_CTRL = 0x2 (FAIL).
 # Data (model/c/tests/test_npu_ref.c, hand_setup) is in .data, which build.sh links at
-# DTCM_BASE = 0x0001_0000 and npu_top_tb loads with +DTCM: weights at 0x0001_0000, inputs at
-# 0x0001_0010, both quad-aligned (spec 6.3 rule 6).
+# DTCM_BASE = 0x0004_0000 and npu_top_tb loads with +DTCM: weights at 0x0004_0000, inputs at
+# 0x0004_0010, both quad-aligned (spec 6.3 rule 6).
 # Custom-0 encodings (spec 6.1): .insn r 0x0B, funct3, funct7, rd, rs1, rs2.
     .option norelax                 # no gp-relative relaxation: nothing sets gp in this program
     .equ SIM_CTRL, 0x00020000
@@ -16,8 +16,8 @@
 _start:
     li    s0, SIM_CTRL
     li    s1, SIM_PUTC
-    la    a0, w_quad                # 0x0001_0000
-    la    a1, i_quad                # 0x0001_0010
+    la    a0, w_quad                # 0x0004_0000
+    la    a1, i_quad                # 0x0004_0010
     li    a2, 4                     # K = 4 int8 elements = one quad
     .insn r 0x0B, 0, 0, x0, a0, a2  # LOAD_WEIGHT a0, K
     .insn r 0x0B, 1, 0, x0, a1, a2  # LOAD_INPUT  a1, K

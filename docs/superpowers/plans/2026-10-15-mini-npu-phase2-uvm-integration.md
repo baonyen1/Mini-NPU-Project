@@ -48,8 +48,8 @@
 ### Task 13: Firmware base — Track A, week 5
 
 **Files:**
-- Create: `sw/crt0.S` (set `sp` to the top of DTCM `0x0002_0000`, zero `.bss`, call `main`, write its return value: 0 → `SIM_CTRL=0x1`, else `0x2`)
-- Create: `sw/link.ld` (`.text`/`.rodata` in ITCM `0x0000_0000` 16 KB; `.data`/`.bss`/stack in DTCM `0x0001_0000` 64 KB; `.data` starts at `0x0001_DE00`, after the model region of §9.2; words `0x0001_DDF4`–`0x0001_DDFF` are reserved for measurement results written by Phase 3/4 firmware)
+- Create: `sw/crt0.S` (set `sp` to the top of DTCM `0x0006_0000`, zero `.bss`, call `main`, write its return value: 0 → `SIM_CTRL=0x1`, else `0x2`)
+- Create: `sw/link.ld` (`.text`/`.rodata` in ITCM `0x0000_0000` 16 KB; `.data`/`.bss`/stack in DTCM `0x0004_0000` 128 KB; `.data` starts at `0x0005_0000`, the upper half, after the model region (D34); words `0x0004_DDF4`–`0x0004_DDFF` are reserved for measurement results written by Phase 3/4 firmware)
 - Create: `sw/npu.h`, `sw/sim.h` (`sim_putc(char)`, `sim_pass()`, `sim_fail()`, `sim_meas_start()`, `sim_meas_stop()`, `sim_batch_done()`)
 - Create: `sw/Makefile` (`make -C sw TEST=<name>` → `sw/build/<name>/{<name>.elf, itcm.hex, dtcm.hex, <name>.dis}`)
 - Create: `sw/tests/hello/main.c`, `sw/tests/npu_h_encodings/main.S`, `sw/tools/check_insn.py`

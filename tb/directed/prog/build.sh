@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Assembles the npu_top directed programs (plan Phase 2 Task 14) into the word-per-line hex files
 # that itcm.sv (+ITCM) and dtcm_dp.sv (+DTCM) read with $readmemh: <name>.itcm.hex (.text, word 0 =
-# address 0x0000_0000) and <name>.dtcm.hex (.data, word 0 = DTCM_BASE 0x0001_0000).
+# address 0x0000_0000) and <name>.dtcm.hex (.data, word 0 = DTCM_BASE 0x0004_0000).
 # Run on Linux/WSL with binutils/gcc-riscv64-unknown-elf; from Windows:
 #   wsl.exe -e bash -c "cd <repo> && bash tb/directed/prog/build.sh"
 # The hex files are committed so that sim/questa/run_npu_top.sh needs no RISC-V toolchain on Windows;
@@ -35,13 +35,13 @@ to_words() {   # <elf> <section> <out.hex>
 for src in t_*.S; do
     name=${src%.S}
     # .text at the ITCM base, .data at DTCM_BASE (spec 4.1); no startup files or libraries.
-    "${P}gcc" $MARCH -nostdlib -nostartfiles -Wl,-Ttext=0x0 -Wl,-Tdata=0x10000 -Wl,--no-relax \
+    "${P}gcc" $MARCH -nostdlib -nostartfiles -Wl,-Ttext=0x0 -Wl,-Tdata=0x40000 -Wl,--no-relax \
         -o "out/$name.elf" "$src"
     "${P}objdump" -d -j .text "out/$name.elf" > "out/$name.dis"
     # Both sections must start at their memory's base, or word 0 of the hex file is misplaced.
     "${P}objdump" -h "out/$name.elf" | awk -v n="$name" '
         $2 == ".text" && $4 != "00000000" { print n ": .text at " $4 > "/dev/stderr"; bad = 1 }
-        $2 == ".data" && $4 != "00010000" { print n ": .data at " $4 > "/dev/stderr"; bad = 1 }
+        $2 == ".data" && $4 != "00040000" { print n ": .data at " $4 > "/dev/stderr"; bad = 1 }
         END { exit bad }'
     # Only .text and .data reach the hex files, so any other allocated section (.rodata, .sdata,
     # .bss, ...) would be silently missing from the memories: fail instead. objdump -h prints each

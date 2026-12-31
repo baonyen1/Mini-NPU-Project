@@ -1,7 +1,7 @@
 /* rv_iss.h - untimed instruction-set simulator of the Mini-NPU core (spec 10.2, plan Task 12).
  *
  * Models RV32IM + Zicsr + Zifencei + Zbb + the custom-0 instructions with the memory map of
- * spec 4.1: ITCM 16 KB at 0 (fetch only), DTCM 64 KB at 0x0001_0000, SIM_CTRL 0x0002_0000
+ * spec 4.1: ITCM 16 KB at 0 (fetch only), DTCM 128 KB at 0x0004_0000, SIM_CTRL 0x0002_0000
  * (word writes), SIM_PUTC 0x0002_0004. A data address outside the map reads 0 and ignores
  * writes, and a fetch outside the ITCM executes a NOP (decision W2-1 is still open).
  *
@@ -32,8 +32,8 @@ typedef struct {
 enum { ISS_STUB = 0, ISS_FULL = 1 };
 
 #define ISS_ITCM_WORDS  4096u        /* 16 KB */
-#define ISS_DTCM_WORDS  16384u       /* 64 KB */
-#define ISS_DTCM_BASE   0x00010000u
+#define ISS_DTCM_WORDS  32768u       /* 128 KB */
+#define ISS_DTCM_BASE   0x00040000u
 #define ISS_SIM_CTRL    0x00020000u
 #define ISS_SIM_PUTC    0x00020004u
 

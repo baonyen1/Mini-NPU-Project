@@ -5,7 +5,7 @@
 // u_core, u_itcm, u_dtcm, u_mac_engine.
 //
 // Memory map (spec 4.1), core data bus:
-//   0x0001_0000  64 KB  DTCM       dtcm_dp port A (32-bit R/W, byte enables, 1-cycle read)
+//   0x0004_0000  128 KB DTCM       dtcm_dp port A (32-bit R/W, byte enables, 1-cycle read)
 //   0x0002_xxxx         SIM MMIO   passed out on mmio_* (SIM_CTRL, SIM_PUTC live in the testbench);
 //                                  reads return 0
 //   anything else                  reads 0, writes ignored (core policy W2-1 is still open)
@@ -48,7 +48,7 @@ module npu_top
     // Region decode. DTCM: DTCM_BASE is DTCM_BYTES-aligned, so comparing the bits above the DTCM
     // offset selects it exactly. SIM MMIO: spec 4.1 puts SIM_CTRL/SIM_PUTC at 0x0002_0000/4; the
     // plan (Task 14) routes the whole 0x0002_xxxx window to mmio_*. The base is not in npu_pkg.
-    localparam int unsigned DTCM_OFS_W = $clog2(DTCM_BYTES);         // 16
+    localparam int unsigned DTCM_OFS_W = $clog2(DTCM_BYTES);         // 17
     localparam logic [31:0] MMIO_BASE  = 32'h0002_0000;              // spec 4.1
     localparam int unsigned MMIO_OFS_W = 16;                         // the 0x0002_xxxx window
 

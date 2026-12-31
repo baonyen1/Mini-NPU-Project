@@ -2,7 +2,7 @@
 
 // mac_dtcm_agent_pkg - reactive responder on mac_engine's DTCM port B (spec 7.1, 10.1; Phase 2 Task 16).
 //
-// It holds the DTCM contents as bit [127:0] mem[4096] (quad q = words 4q..4q+3, word 4q in bits [31:0],
+// It holds the DTCM contents as bit [127:0] mem[DTCM_QUADS] (quad q = words 4q..4q+3, word 4q in bits [31:0],
 // spec 6.2) and answers every b_req with mem[b_addr] in the next cycle. In a cycle that does not follow
 // a b_req, b_rdata is X, so an engine that samples port B at the wrong time reads X.
 //

@@ -187,7 +187,7 @@ static void t_jalr_funct3_is_nop(void)
 static void t_loads_and_stores(void)
 {
     begin();
-    emit(LUI(5, 0x10));                  /* x5 = DTCM base */
+    emit(LUI(5, ISS_DTCM_BASE >> 12));                  /* x5 = DTCM base */
     emit_li(6, 0x8091A2B3u);
     emit(SW(6, 5, 0));
     emit(LW(10, 5, 0));
@@ -195,8 +195,8 @@ static void t_loads_and_stores(void)
     emit(LH(15, 5, 0));  emit(LHU(16, 5, 0));  emit(LH(17, 5, 2));  emit(LHU(18, 5, 2));
     emit(SB(6, 5, 5));                   /* byte 0xB3 into lane 1 of word 1 */
     emit(SH(6, 5, 10));                  /* half 0xA2B3 into the upper half of word 2 */
-    emit(SH(6, 5, 13));                  /* 0x1000D: bit 0 ignored, bit 1 = 0 -> lower half of word 3 */
-    emit(SH(6, 5, 19));                  /* 0x10013: bit 0 ignored, bit 1 = 1 -> upper half of word 4 */
+    emit(SH(6, 5, 13));                  /* DTCM + 0x0D: bit 0 ignored, bit 1 = 0 -> lower half of word 3 */
+    emit(SH(6, 5, 19));                  /* DTCM + 0x13: bit 0 ignored, bit 1 = 1 -> upper half of word 4 */
     emit(LW(19, 5, 4));  emit(LW(20, 5, 8));  emit(LW(21, 5, 12));  emit(LW(22, 5, 16));
     run(ISS_STUB, 21, NULL, 0);
     CHECK_EQ(iss_reg(10), 0x8091A2B3u);
@@ -352,7 +352,7 @@ static void t_custom_stub_log(void)
 {
     uint32_t op, addr, k, clr;
     begin();
-    emit_li(1, 0x10000);  emit_li(2, 16);
+    emit_li(1, ISS_DTCM_BASE);  emit_li(2, 16);
     emit(CUSTOM(0, 0, 0, 1, 2));  emit(CUSTOM(0, 1, 0, 1, 2));
     emit(CUSTOM(0, 2, 0, 2, 0));  emit(CUSTOM(1, 2, 0, 2, 0));
     emit(CUSTOM(0x7F, 4, 0, 1, 2));                       /* reserved funct3 -> ILLEGAL, funct7 ignored */
@@ -360,11 +360,11 @@ static void t_custom_stub_log(void)
     emit_li(3, 0x35);  emit(CUSTOM(0, 3, 10, 3, 0));      /* READ_RESULT: idx = 0x35 & 0xF */
     run(ISS_STUB, np, NULL, 0);
     CHECK_EQ(iss_cmd_count(), 6u);
-    iss_cmd_get(0, &op, &addr, &k, &clr);  CHECK_EQ(op, 0u); CHECK_EQ(addr, 0x10000u); CHECK_EQ(k, 16u); CHECK_EQ(clr, 0u);
-    iss_cmd_get(1, &op, &addr, &k, &clr);  CHECK_EQ(op, 1u); CHECK_EQ(addr, 0x10000u); CHECK_EQ(k, 16u); CHECK_EQ(clr, 0u);
+    iss_cmd_get(0, &op, &addr, &k, &clr);  CHECK_EQ(op, 0u); CHECK_EQ(addr, ISS_DTCM_BASE); CHECK_EQ(k, 16u); CHECK_EQ(clr, 0u);
+    iss_cmd_get(1, &op, &addr, &k, &clr);  CHECK_EQ(op, 1u); CHECK_EQ(addr, ISS_DTCM_BASE); CHECK_EQ(k, 16u); CHECK_EQ(clr, 0u);
     iss_cmd_get(2, &op, &addr, &k, &clr);  CHECK_EQ(op, 2u); CHECK_EQ(addr, 0u);       CHECK_EQ(k, 16u); CHECK_EQ(clr, 0u);
     iss_cmd_get(3, &op, &addr, &k, &clr);  CHECK_EQ(op, 2u); CHECK_EQ(addr, 0u);       CHECK_EQ(k, 16u); CHECK_EQ(clr, 1u);
-    iss_cmd_get(4, &op, &addr, &k, &clr);  CHECK_EQ(op, 3u); CHECK_EQ(addr, 0x10000u); CHECK_EQ(k, 16u); CHECK_EQ(clr, 0u);
+    iss_cmd_get(4, &op, &addr, &k, &clr);  CHECK_EQ(op, 3u); CHECK_EQ(addr, ISS_DTCM_BASE); CHECK_EQ(k, 16u); CHECK_EQ(clr, 0u);
     iss_cmd_get(5, &op, &addr, &k, &clr);  CHECK_EQ(op, 2u); CHECK_EQ(clr, 0u);
     CHECK_EQ(iss_reg(10), 5u);  CHECK_EQ(iss_reg(7), 0u);
 }
@@ -374,20 +374,20 @@ static void t_retire_record_fields(void)
 {
     rvvi_rec_t r[10];
     begin();
-    emit(LUI(5, 0x10));  emit_li(6, 0x1234ABCDu);          /* lui + (lui, addi) */
+    emit(LUI(5, ISS_DTCM_BASE >> 12));  emit_li(6, 0x1234ABCDu);          /* lui + (lui, addi) */
     emit(SB(6, 5, 1));  emit(SH(6, 5, 2));  emit(SW(6, 5, 4));  emit(LW(7, 5, 4));
     emit(ADDI(0, 0, 5));  emit(J_(4, 8));  emit(ADDI(0, 0, 0));
     iss_init(prog, np, NULL, 0, ISS_STUB);
     for (int i = 0; i < 10; i++) (void)iss_step(&r[i]);
     /* (order, pc, rd, rd_wdata, mem_addr, mem_wdata, mem_wmask) worked out by hand */
-    CHECK_EQ(r[0].rd, 5u);  CHECK_EQ(r[0].rd_wdata, 0x00010000u);
+    CHECK_EQ(r[0].rd, 5u);  CHECK_EQ(r[0].rd_wdata, ISS_DTCM_BASE);
     CHECK_EQ(r[1].rd, 6u);  CHECK_EQ(r[1].rd_wdata, 0x1234B000u);
     CHECK_EQ(r[2].rd_wdata, 0x1234ABCDu);
-    CHECK_EQ(r[3].mem_addr, 0x10001u);  CHECK_EQ(r[3].mem_wdata, 0xCDCDCDCDu);  CHECK_EQ(r[3].mem_wmask, 0x2u);
-    CHECK_EQ(r[4].mem_addr, 0x10002u);  CHECK_EQ(r[4].mem_wdata, 0xABCDABCDu);  CHECK_EQ(r[4].mem_wmask, 0xCu);
-    CHECK_EQ(r[5].mem_addr, 0x10004u);  CHECK_EQ(r[5].mem_wdata, 0x1234ABCDu);  CHECK_EQ(r[5].mem_wmask, 0xFu);
+    CHECK_EQ(r[3].mem_addr, ISS_DTCM_BASE + 0x1u);  CHECK_EQ(r[3].mem_wdata, 0xCDCDCDCDu);  CHECK_EQ(r[3].mem_wmask, 0x2u);
+    CHECK_EQ(r[4].mem_addr, ISS_DTCM_BASE + 0x2u);  CHECK_EQ(r[4].mem_wdata, 0xABCDABCDu);  CHECK_EQ(r[4].mem_wmask, 0xCu);
+    CHECK_EQ(r[5].mem_addr, ISS_DTCM_BASE + 0x4u);  CHECK_EQ(r[5].mem_wdata, 0x1234ABCDu);  CHECK_EQ(r[5].mem_wmask, 0xFu);
     CHECK_EQ(r[6].rd, 7u);  CHECK_EQ(r[6].rd_wdata, 0x1234ABCDu);
-    CHECK_EQ(r[6].mem_addr, 0x10004u);  CHECK_EQ(r[6].mem_wdata, 0u);  CHECK_EQ(r[6].mem_wmask, 0u);
+    CHECK_EQ(r[6].mem_addr, ISS_DTCM_BASE + 0x4u);  CHECK_EQ(r[6].mem_wdata, 0u);  CHECK_EQ(r[6].mem_wmask, 0u);
     CHECK_EQ(r[7].rd, 0u);  CHECK_EQ(r[7].rd_wdata, 0u);                           /* addi x0 */
     CHECK_EQ(r[8].rd, 8u);  CHECK_EQ(r[8].rd_wdata, 0x24u);                        /* jal links pc+4 */
     for (int i = 0; i < 10; i++) {
@@ -428,10 +428,10 @@ static void t_init_images_and_mem_read(void)
     static uint32_t d[8];
     d[0] = 0xCAFEF00Du;  d[1] = 0x01020304u;
     begin();
-    emit(LUI(5, 0x10));  emit(LW(10, 5, 0));  emit(LW(11, 5, 4));  emit_li(6, 0x55AA55AAu);  emit(SW(6, 5, 8));
+    emit(LUI(5, ISS_DTCM_BASE >> 12));  emit(LW(10, 5, 0));  emit(LW(11, 5, 4));  emit_li(6, 0x55AA55AAu);  emit(SW(6, 5, 8));
     run(ISS_STUB, np, d, 2);
     CHECK_EQ(iss_reg(10), 0xCAFEF00Du);  CHECK_EQ(iss_reg(11), 0x01020304u);
-    CHECK_EQ(iss_mem_read(0x10008u), 0x55AA55AAu);  CHECK_EQ(iss_mem_read(0x1000Bu), 0x55AA55AAu);
+    CHECK_EQ(iss_mem_read(ISS_DTCM_BASE + 0x8u), 0x55AA55AAu);  CHECK_EQ(iss_mem_read(ISS_DTCM_BASE + 0xBu), 0x55AA55AAu);
     CHECK_EQ(iss_mem_read(0x20000u), 0u);
     CHECK_EQ(iss_instret(), (uint64_t)np);
 }
@@ -451,7 +451,7 @@ static void t_full_engine_dot_product(void)
     memset(dt, 0, sizeof dt);
     for (int i = 0; i < 4; i++)
         for (int t = 0; t < 8; t++) { w[i][t] = i * 3 + t - 5;  x[i][t] = i * 2 - t + 1; }
-    /* quad s of the weight tile at 0x10100: word i = W[i][4s..4s+3]; inputs at 0x10200 the same way */
+    /* quad s of the weight tile at DTCM + 0x100: word i = W[i][4s..4s+3]; inputs at DTCM + 0x200 the same way */
     for (int s = 0; s < 2; s++)
         for (int i = 0; i < 4; i++) {
             dt[0x40 + 4 * s + i] = pack4((int8_t)w[i][4*s], (int8_t)w[i][4*s+1], (int8_t)w[i][4*s+2], (int8_t)w[i][4*s+3]);
@@ -463,7 +463,7 @@ static void t_full_engine_dot_product(void)
             for (int t = 0; t < 8; t++) want[4*i+j] += w[i][t] * x[j][t];
         }
     begin();
-    emit_li(1, 0x10100);  emit_li(2, 8);  emit_li(3, 0x10200);
+    emit_li(1, ISS_DTCM_BASE + 0x100);  emit_li(2, 8);  emit_li(3, ISS_DTCM_BASE + 0x200);
     emit(CUSTOM(0, 0, 0, 1, 2));  emit(CUSTOM(0, 1, 0, 3, 2));  emit(CUSTOM(1, 2, 0, 2, 0));   /* LDW, LDI, COMPUTE clr=1 */
     for (uint32_t idx = 0; idx < 16; idx++) { emit(ADDI(4, 0, (int32_t)idx));  emit(CUSTOM(0, 3, 10 + idx, 4, 0)); }
     emit(CUSTOM(0, 2, 0, 2, 0));                                                              /* COMPUTE clr=0: accumulate again */
@@ -495,7 +495,7 @@ static void t_full_engine_status_and_errors(void)
 static void t_full_store_visible_to_engine(void)
 {
     begin();
-    emit(LUI(1, 0x10));  emit_li(2, 0x01010101u);
+    emit(LUI(1, ISS_DTCM_BASE >> 12));  emit_li(2, 0x01010101u);
     for (int i = 0; i < 4; i++) emit(SW(2, 1, 4 * i));       /* weight quad: all lanes = 1 */
     emit(ADDI(3, 0, 4));
     emit(CUSTOM(0, 0, 0, 1, 3));  emit(CUSTOM(0, 1, 0, 1, 3));  emit(CUSTOM(1, 2, 0, 3, 0));

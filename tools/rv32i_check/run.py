@@ -4,12 +4,12 @@ reference ISS (RefISS), then compare x1..x31, data memory, the engine command
 log and the whole RVVI retire trace.
 
 RefISS models RV32IM + Zicsr + Zifencei + Zbb + custom-0 (stub mode) with the
-memory map of spec 4.1: ITCM 16 KB at 0 (instruction fetch only), DTCM 64 KB at
-0x0001_0000, SIM_CTRL 0x0002_0000, SIM_PUTC 0x0002_0004; any other data address
+memory map of spec 4.1: ITCM 16 KB at 0 (instruction fetch only), DTCM 128 KB at
+0x0004_0000, SIM_CTRL 0x0002_0000, SIM_PUTC 0x0002_0004; any other data address
 reads 0 and ignores writes (decision W2-1 is still open). The RTL under test is
 rtl/top/core_tb_top.sv (core + ITCM + DTCM + SIM MMIO + engine stub).
 
-Test sources use the assembler symbol DM (0x0001_0000) as the data base.
+Test sources use the assembler symbols DM (0x0004_0000, DTCM base) and DM_END.
 
 RVVI record (one per retired instruction), the same fields as spec 5 and the
 Phase 2 plan: order pc insn rd rd_wdata mem_addr mem_wdata mem_wmask trap
@@ -26,7 +26,8 @@ CORE = os.path.normpath(os.path.join(HERE, "..", "..", "rtl", "core"))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 os.chdir(HERE)                      # the memories read their hex file from cwd
 
-DM_BASE = 0x10000                   # DTCM base: the assembler symbol DM in test sources
+DM_BASE = 0x40000                   # DTCM base: the assembler symbol DM in test sources
+DM_BYTES = 0x20000                  # 128 KB; the assembler symbol DM_END is DM_BASE + DM_BYTES
 CMP_WORDS = 1024                    # data words (from DM) compared RTL vs ISS
 MARCH = "rv32im_zicsr_zifencei_zbb"
 
@@ -62,7 +63,7 @@ def sx(v, b):
     return v - (1 << b) if v >> (b - 1) else v
 
 def assemble(src, tag, march=MARCH):
-    pre = f".equ DM, {DM_BASE:#x}\n"
+    pre = f".equ DM, {DM_BASE:#x}\n.equ DM_END, {DM_BASE + DM_BYTES:#x}\n"
     os.makedirs("build", exist_ok=True)
     with open(f"build/{tag}.S", "w") as f: f.write(pre + src)
     subprocess.run([AS, f"-march={march}", "-mabi=ilp32", "-o", f"build/{tag}.o", f"build/{tag}.S"], check=True)
@@ -131,7 +132,7 @@ class RefISS:
     def __init__(self, prog):
         self.x = [0]*32; self.pc = 0; self.prog = prog
         self.imem_words = 4096       # ITCM 16 KB
-        self.mem = [0] * 16384       # DTCM 64 KB
+        self.mem = [0] * (DM_BYTES // 4)  # DTCM 128 KB
         self.cycle = 0; self.instret = 0
         self.trace = []              # RVVI records, one per executed instruction
         self.cmd_log = []            # (op, addr, k, clr) of every custom-0 push
@@ -142,8 +143,8 @@ class RefISS:
         self.unsupported = set()
     # -- data memory
     def _widx(self, a):
-        if 0x10000 <= a < 0x20000:
-            return (a - 0x10000) >> 2
+        if DM_BASE <= a < DM_BASE + DM_BYTES:
+            return (a - DM_BASE) >> 2
         return None                  # unmapped (also ITCM as data): loads read 0, stores are ignored (W2-1 open)
     def ld(self, a, n, signed):
         i = self._widx(a)

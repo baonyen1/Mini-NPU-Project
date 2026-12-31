@@ -4,7 +4,7 @@
 #   2  valid LDW/LDI/COMPUTE of known data; acc[i][j] = 4*(i+1)*(2j+1) (table e_base)
 #   3  err_align : LDW at w_junk + 4           -> npu_status 0x802 (only that bit); w_junk holds
 #                  data unlike w_quad, so an LDW that was executed instead of dropped breaks step 14
-#   4  err_addr  : LDW at 0x0001_FFF0, K = 8   -> 0xA02 (a + 4K runs past the DTCM end)
+#   4  err_addr  : LDW at 0x0005_FFF0, K = 8   -> 0xA02 (a + 4K runs past the DTCM end)
 #   5  err_illegal : funct3 100                -> 0xE02
 #   6  err_k     : LDI with K = 6              -> 0xF02
 #   7  dropped commands left acc untouched (e_base)
@@ -51,7 +51,7 @@ _start:
     EXPECT_CSR NPU_STATUS, 0x802
 
     STEP  4
-    li    a0, 0x0001FFF0
+    li    a0, DTCM_END - 16
     li    a2, 8
     NPU_LDW a0, a2
     DRAIN
@@ -79,7 +79,7 @@ _start:
     EXPECT_CSR NPU_STATUS, 0x002
 
     STEP  9
-    li    a0, 0x00010008
+    li    a0, DTCM_BASE + 8
     li    a2, 4
     NPU_LDI a0, a2                  # err_align through LOAD_INPUT
     DRAIN
@@ -132,7 +132,7 @@ _start:
     EXPECT_CSR NPU_STATUS, 0x002
 
     STEP  13
-    li    a0, 0x00010004
+    li    a0, DTCM_BASE + 4
     li    a2, 6
     .insn r 0x0B, 5, 1, x0, a0, a2
     DRAIN

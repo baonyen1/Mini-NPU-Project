@@ -241,7 +241,7 @@ module mac_engine
     localparam int unsigned QIDX_LSB = $clog2(QUAD_BYTES);   // 4
     assign head_qidx = head.addr[QIDX_LSB +: QUAD_ADDR_W] - DTCM_BASE[QIDX_LSB +: QUAD_ADDR_W];
     assign b_req     = (state_q == LOAD) && (req_cnt_q != steps_q);
-    // While b_req, b_addr <= quad 4095 (CHECK's range check). In LOAD's last cycle (b_req = 0) it is
+    // While b_req, b_addr <= quad 8191 (CHECK's range check). In LOAD's last cycle (b_req = 0) it is
     // base + S, which wraps to 0 for a LOAD that ends at the top of the DTCM; it is unused then.
     assign b_addr    = qbase_q + QUAD_ADDR_W'(req_cnt_q);
     assign load_done = (state_q == LOAD) && wr_pend_q && (req_cnt_q == steps_q);

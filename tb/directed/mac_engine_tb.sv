@@ -68,10 +68,11 @@ module mac_engine_tb #(
     initial forever #5 clk = ~clk;
 
     // ---- constants -----------------------------------------------------------------------------
-    localparam logic [31:0] W0    = 32'h0001_0000;     // hand case, as in Task 10 test_npu_ref.c
-    localparam logic [31:0] I0    = 32'h0001_0010;
-    localparam logic [31:0] BIG_W = 32'h0001_0000;     // K = KMAX operands, 4 KB each
-    localparam logic [31:0] BIG_I = 32'h0001_1000;
+    localparam logic [31:0] DTCM_END = DTCM_BASE + DTCM_BYTES;   // one past the last byte
+    localparam logic [31:0] W0    = DTCM_BASE;     // hand case, as in Task 10 test_npu_ref.c
+    localparam logic [31:0] I0    = DTCM_BASE + 32'h10;
+    localparam logic [31:0] BIG_W = DTCM_BASE;     // K = KMAX operands, 4 KB each
+    localparam logic [31:0] BIG_I = DTCM_BASE + 32'h1000;
     localparam int          DRAIN_LIMIT = 20000;       // cycles; the longest drain here is 10 x K=1024
     localparam logic [31:0] ERR_K_B   = 32'd1 << ST_ERR_K;
     localparam logic [31:0] ERR_ADDR_B = 32'd1 << ST_ERR_ADDR;
@@ -378,9 +379,9 @@ module mac_engine_tb #(
 
     task automatic set_all_errors();
         push(OP_MAC, 32'd0, 6, 1'b0);                  // err_k
-        push(OP_LDW, 32'h0001_FFF0, 8, 1'b0);          // err_addr
+        push(OP_LDW, DTCM_END - 32'h10, 8, 1'b0);          // err_addr
         push(OP_ILLEGAL, W0, 4, 1'b0);                 // err_illegal
-        push(OP_LDI, 32'h0001_0004, 4, 1'b0);          // err_align
+        push(OP_LDI, DTCM_BASE + 32'h4, 4, 1'b0);          // err_align
         compare("set all errors");
         expect_errs("set all errors", ST_ERR_MASK);
     endtask
@@ -444,8 +445,8 @@ module mac_engine_tb #(
         logic [31:0] wm [8], im [8], want [16];
         int unsigned s;
         logic [31:0] WA, IA;
-        WA = 32'h0001_0000;
-        IA = 32'h0001_0100;
+        WA = DTCM_BASE;
+        IA = DTCM_BASE + 32'h100;
         s = 12345;
         for (int n = 0; n < 8; n++) begin
             s = s * 1664525 + 1013904223; wm[n] = s;
@@ -519,23 +520,23 @@ module mac_engine_tb #(
     task automatic t_addr_oob();
         logic [1:0] loads [2] = '{OP_LDW, OP_LDI};
         foreach (loads[o]) begin
-            expect_dropped(loads[o], 32'h0000_FFF0, 4, 1'b0, ERR_ADDR_B);     // just below the DTCM
+            expect_dropped(loads[o], DTCM_BASE - 32'h10, 4, 1'b0, ERR_ADDR_B);     // just below the DTCM
             expect_dropped(loads[o], 32'h0000_0000, 4, 1'b0, ERR_ADDR_B);     // ITCM
-            expect_dropped(loads[o], 32'h0001_FFF0, 8, 1'b0, ERR_ADDR_B);     // runs past the end
-            expect_dropped(loads[o], 32'h0002_0000, 4, 1'b0, ERR_ADDR_B);     // starts at the end
-            expect_dropped(loads[o], 32'h0001_F010, 1024, 1'b0, ERR_ADDR_B);  // K=KMAX, 16 bytes too far
+            expect_dropped(loads[o], DTCM_END - 32'h10, 8, 1'b0, ERR_ADDR_B);     // runs past the end
+            expect_dropped(loads[o], DTCM_END, 4, 1'b0, ERR_ADDR_B);     // starts at the end
+            expect_dropped(loads[o], DTCM_END - 32'hFF0, 1024, 1'b0, ERR_ADDR_B);  // K=KMAX, 16 bytes too far
             // legal edge cases: no error. Random data everywhere, and each LOAD checked on its own, so
-            // the buffer shadow sees every quad-index bit: the high quads (0x800..0xFFF) are distinct.
+            // the buffer shadow sees every quad-index bit: the upper-half quads are distinct.
             reset_all();
             rng = 32'hA11C_E5E0 + o;
             fill_random(DTCM_BASE, DTCM_BYTES / 4);
             push(loads[o], DTCM_BASE, 1024, 1'b0);                            // the first 256 quads
             compare("legal edge: base, K=1024");
-            push(loads[o], 32'h0001_F000, 1024, 1'b0);                        // ends exactly at the end
-            compare("legal edge: 0x1F000, K=1024");
-            push(loads[o], 32'h0001_8000, 64, 1'b0);                          // quad 0x800: bit 11
-            compare("legal edge: 0x18000, K=64");
-            push(loads[o], 32'h0001_FFF0, 4, 1'b0);                           // the last quad
+            push(loads[o], DTCM_END - 32'h1000, 1024, 1'b0);                        // ends exactly at the end
+            compare("legal edge: last 4 KB, K=1024");
+            push(loads[o], DTCM_BASE + DTCM_BYTES / 2, 64, 1'b0);                          // first quad of the upper half: top index bit
+            compare("legal edge: upper half, K=64");
+            push(loads[o], DTCM_END - 32'h10, 4, 1'b0);                           // the last quad
             compare("legal edge: last quad");
             expect_errs("legal edge loads", 32'd0);
         end
@@ -544,13 +545,13 @@ module mac_engine_tb #(
     task automatic t_addr_misaligned();
         logic [1:0] loads [2] = '{OP_LDW, OP_LDI};
         foreach (loads[o]) begin
-            expect_dropped(loads[o], 32'h0001_0004, 4, 1'b0, ERR_ALN_B);
-            expect_dropped(loads[o], 32'h0001_0001, 4, 1'b0, ERR_ALN_B);
-            expect_dropped(loads[o], 32'h0001_000F, 4, 1'b0, ERR_ALN_B);
-            expect_dropped(loads[o], 32'h0001_FFF4, 8, 1'b0, ERR_ALN_B);      // also out of range: align first
+            expect_dropped(loads[o], DTCM_BASE + 32'h4, 4, 1'b0, ERR_ALN_B);
+            expect_dropped(loads[o], DTCM_BASE + 32'h1, 4, 1'b0, ERR_ALN_B);
+            expect_dropped(loads[o], DTCM_BASE + 32'hF, 4, 1'b0, ERR_ALN_B);
+            expect_dropped(loads[o], DTCM_END - 32'hC, 8, 1'b0, ERR_ALN_B);      // also out of range: align first
             // K is checked before alignment and range (D16 order)
-            expect_dropped(loads[o], 32'h0001_0004, 6,    1'b0, ERR_K_B);
-            expect_dropped(loads[o], 32'h0001_0004, 1028, 1'b0, ERR_K_B);
+            expect_dropped(loads[o], DTCM_BASE + 32'h4, 6,    1'b0, ERR_K_B);
+            expect_dropped(loads[o], DTCM_BASE + 32'h4, 1028, 1'b0, ERR_K_B);
             expect_dropped(loads[o], 32'hFFFF_FFF0, 6,    1'b0, ERR_K_B);
             expect_dropped(loads[o], 32'hFFFF_FFF0, 1028, 1'b0, ERR_K_B);
         end
@@ -577,7 +578,7 @@ module mac_engine_tb #(
     endtask
 
     task automatic t_illegal();
-        logic [31:0] addrs [4] = '{W0, 32'h0001_0004, 32'hFFFF_FFF0, 32'h0000_0000};
+        logic [31:0] addrs [4] = '{W0, DTCM_BASE + 32'h4, 32'hFFFF_FFF0, 32'h0000_0000};
         logic [31:0] ks    [4] = '{0, 4, 6, 1028};
         foreach (addrs[a]) foreach (ks[n])
             for (int clr = 0; clr < 2; clr++)
@@ -599,8 +600,8 @@ module mac_engine_tb #(
     // Task 10 test_stale_quads_survive_short_load: buffers keep old quads (spec 7.2).
     task automatic t_stale_quads();
         logic [31:0] WA, IA;
-        WA = 32'h0001_0000;
-        IA = 32'h0001_0100;
+        WA = DTCM_BASE;
+        IA = DTCM_BASE + 32'h100;
         reset_all();
         mem_write(WA +  0, pack4(1, 1, 1, 1));
         mem_write(WA + 16, pack4(2, 2, 2, 2));
@@ -775,7 +776,7 @@ module mac_engine_tb #(
         push(OP_MAC, 32'd0, 0, 1'b1);
         push(OP_LDI, I0, 8, 1'b0);
         push(OP_MAC, 32'd0, 4, 1'b1);
-        push(OP_LDW, 32'h0001_0004, 4, 1'b0);
+        push(OP_LDW, DTCM_BASE + 32'h4, 4, 1'b0);
         drain();
         count_busy = 1'b0;
         csr_read(CSR_NPU_BUSY_CYC, v);
@@ -910,7 +911,7 @@ module mac_engine_tb #(
         // Commands that do not execute (K = 0, every error, ILLEGAL) spend exactly one CHECK cycle.
         begin
             logic [1:0]  dops   [6] = '{OP_MAC, OP_MAC, OP_LDW,        OP_LDW,        OP_LDI, OP_ILLEGAL};
-            logic [31:0] daddrs [6] = '{BIG_W,  BIG_W,  32'h0001_0004, 32'h0000_0000, BIG_W,  BIG_W};
+            logic [31:0] daddrs [6] = '{BIG_W,  BIG_W,  DTCM_BASE + 32'h4, 32'h0000_0000, BIG_W,  BIG_W};
             logic [31:0] dks    [6] = '{0,      6,      4,             4,             1028,   4};
             for (int n = 0; n < 6; n++) begin
                 drain();

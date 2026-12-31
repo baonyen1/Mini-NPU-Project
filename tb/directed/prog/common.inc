@@ -8,7 +8,8 @@
     .equ SIM_PUTC,   0x00020004
     .equ NPU_STATUS, 0x7C0
     .equ NPU_BUSY,   0x7C1
-    .equ DTCM_BASE,  0x00010000
+    .equ DTCM_BASE,  0x00040000
+    .equ DTCM_END,   0x00060000      # one past the last byte (128 KB)
 
     .macro NPU_LDW rs1, rs2         # LOAD_WEIGHT  rs1 = byte address, rs2 = K
     .insn r 0x0B, 0, 0, x0, \rs1, \rs2

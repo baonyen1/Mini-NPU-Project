@@ -244,7 +244,7 @@ def test_golden_tile_matches_npu_ref():
     lib.npu_ref_read.argtypes = [ctypes.c_uint32]
     lib.npu_ref_reset()
 
-    dtcm_base, w_addr, i_addr = 0x00010000, 0x00010000, 0x00012000
+    dtcm_base, w_addr, i_addr = 0x00040000, 0x00040000, 0x00042000
 
     def put(rows, addr):
         """quad s, word i of the block = rows[i][4s .. 4s+3], lane t in bits [8t+7:8t] (spec 6.2)."""

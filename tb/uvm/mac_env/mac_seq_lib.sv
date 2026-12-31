@@ -13,10 +13,11 @@ class mac_base_seq extends uvm_sequence #(mac_cmd_item);
     int unsigned last_wait;                            // wait_cycles of the last push() or read()
     bit [31:0]   rng = 32'h1234_5678;
 
-    localparam bit [31:0] W0    = 32'h0001_0000;       // hand case, as in Task 10 test_npu_ref.c
-    localparam bit [31:0] I0    = 32'h0001_0010;
-    localparam bit [31:0] BIG_W = 32'h0001_0000;       // K = KMAX operands, 4 KB each
-    localparam bit [31:0] BIG_I = 32'h0001_1000;
+    localparam bit [31:0] DTCM_END = DTCM_BASE + DTCM_BYTES;    // one past the last byte
+    localparam bit [31:0] W0    = DTCM_BASE;       // hand case, as in Task 10 test_npu_ref.c
+    localparam bit [31:0] I0    = DTCM_BASE + 32'h10;
+    localparam bit [31:0] BIG_W = DTCM_BASE;       // K = KMAX operands, 4 KB each
+    localparam bit [31:0] BIG_I = DTCM_BASE + 32'h1000;
 
     // hand case results, acc[4*i + j] = dot(row i, image j)
     int hand_acc [16] = '{10, 1, -1280, -4, -10, -1, 1280, 4, 127, 127, -16256, 254, -128, 0, 16384, 256};
@@ -249,10 +250,10 @@ class mac_misaligned_seq extends mac_base_seq;
     task body();
         npu_op_e loads [2] = '{OP_LDW, OP_LDI};
         foreach (loads[o]) begin
-            expect_dropped(loads[o], 32'h0001_0004, 4, 1'b0, 32'd1 << ST_ERR_ALIGN);   // a[3:0] = 4
-            expect_dropped(loads[o], 32'h0001_0001, 4, 1'b0, 32'd1 << ST_ERR_ALIGN);
-            expect_dropped(loads[o], 32'h0001_FFF4, 8, 1'b0, 32'd1 << ST_ERR_ALIGN);   // also out of range: align first
-            expect_dropped(loads[o], 32'h0001_0004, 6, 1'b0, 32'd1 << ST_ERR_K);       // K before alignment (D16)
+            expect_dropped(loads[o], DTCM_BASE + 32'h4, 4, 1'b0, 32'd1 << ST_ERR_ALIGN);   // a[3:0] = 4
+            expect_dropped(loads[o], DTCM_BASE + 32'h1, 4, 1'b0, 32'd1 << ST_ERR_ALIGN);
+            expect_dropped(loads[o], DTCM_END - 32'hC, 8, 1'b0, 32'd1 << ST_ERR_ALIGN);   // also out of range: align first
+            expect_dropped(loads[o], DTCM_BASE + 32'h4, 6, 1'b0, 32'd1 << ST_ERR_K);       // K before alignment (D16)
         end
         expect_dropped(OP_MAC, 32'h0000_0003, 4, 1'b1, 0);                             // COMPUTE ignores the address
     endtask
@@ -264,20 +265,20 @@ class mac_addr_oob_seq extends mac_base_seq;
     task body();
         npu_op_e loads [2] = '{OP_LDW, OP_LDI};
         foreach (loads[o]) begin
-            expect_dropped(loads[o], 32'h0000_FFF0, 4,    1'b0, 32'd1 << ST_ERR_ADDR);  // just below the DTCM
+            expect_dropped(loads[o], DTCM_BASE - 32'h10, 4,    1'b0, 32'd1 << ST_ERR_ADDR);  // just below the DTCM
             expect_dropped(loads[o], 32'h0000_0000, 4,    1'b0, 32'd1 << ST_ERR_ADDR);  // ITCM
-            expect_dropped(loads[o], 32'h0001_FFF0, 8,    1'b0, 32'd1 << ST_ERR_ADDR);  // one quad past the end
-            expect_dropped(loads[o], 32'h0002_0000, 4,    1'b0, 32'd1 << ST_ERR_ADDR);  // starts at the end
-            expect_dropped(loads[o], 32'h0001_F010, KMAX, 1'b0, 32'd1 << ST_ERR_ADDR);
+            expect_dropped(loads[o], DTCM_END - 32'h10, 8,    1'b0, 32'd1 << ST_ERR_ADDR);  // one quad past the end
+            expect_dropped(loads[o], DTCM_END, 4,    1'b0, 32'd1 << ST_ERR_ADDR);  // starts at the end
+            expect_dropped(loads[o], DTCM_END - 32'hFF0, KMAX, 1'b0, 32'd1 << ST_ERR_ADDR);
             // legal edges, random data over the whole DTCM so every quad-index bit matters
             drain();
             clear_errors();                                    // err_addr of the cases above
             rng = 32'hA11C_E5E0 + o;
             fill_random(DTCM_BASE, DTCM_BYTES / 4);
             push(loads[o], DTCM_BASE, KMAX);                   // first quad
-            push(loads[o], 32'h0001_F000, KMAX);               // ends exactly at the end
-            push(loads[o], 32'h0001_8000, 64);
-            push(loads[o], 32'h0001_FFF0, 4);                  // the last quad
+            push(loads[o], DTCM_END - 32'h1000, KMAX);               // ends exactly at the end
+            push(loads[o], DTCM_BASE + DTCM_BYTES / 2, 64);
+            push(loads[o], DTCM_END - 32'h10, 4);                  // the last quad
             push(OP_MAC, 0, 4, 1'b1);
             check_all();
             expect_errs("legal edge loads", 0);
@@ -302,7 +303,7 @@ class mac_illegal_seq extends mac_base_seq;
     `uvm_object_utils(mac_illegal_seq)
     function new(string name = "mac_illegal_seq"); super.new(name); endfunction
     task body();
-        bit [31:0] addrs [3] = '{W0, 32'h0001_0004, 32'hFFFF_FFF0};
+        bit [31:0] addrs [3] = '{W0, DTCM_BASE + 32'h4, 32'hFFFF_FFF0};
         bit [31:0] ks    [4] = '{0, 4, 6, KMAX + 4};
         foreach (addrs[a]) foreach (ks[n])
             for (int clr = 0; clr < 2; clr++)
@@ -328,10 +329,10 @@ class mac_clr_vs_accum_seq extends mac_base_seq;
         // add (a K=4 COMPUTE has one step and cannot tell "clr on step 0" from "clr on every step")
         drain();
         rng = 32'h00C1_7A11;
-        fill_random(32'h0001_0100, 16);                // 4 weight quads
-        fill_random(32'h0001_0200, 16);                // 4 input quads
-        push(OP_LDW, 32'h0001_0100, 16);
-        push(OP_LDI, 32'h0001_0200, 16);
+        fill_random(DTCM_BASE + 32'h100, 16);                // 4 weight quads
+        fill_random(DTCM_BASE + 32'h200, 16);                // 4 input quads
+        push(OP_LDW, DTCM_BASE + 32'h100, 16);
+        push(OP_LDI, DTCM_BASE + 32'h200, 16);
         push(OP_MAC, 0, 16, 1'b0);                     // accumulate onto the hand results
         check_all();
         push(OP_MAC, 0, 16, 1'b1);                     // clr, 4 steps
@@ -431,9 +432,9 @@ class mac_w1c_seq extends mac_base_seq;
     function new(string name = "mac_w1c_seq"); super.new(name); endfunction
     task set_all_errors(string where = "all four set");
         push(OP_MAC, 0, 6);                            // err_k
-        push(OP_LDW, 32'h0001_FFF0, 8);                // err_addr
+        push(OP_LDW, DTCM_END - 32'h10, 8);                // err_addr
         push(OP_ILLEGAL, W0, 4);                       // err_illegal
-        push(OP_LDI, 32'h0001_0004, 4);                // err_align
+        push(OP_LDI, DTCM_BASE + 32'h4, 4);                // err_align
         expect_errs(where, ST_ERR_MASK);
     endtask
     task body();
@@ -471,7 +472,7 @@ class mac_w1c_inflight_seq extends mac_base_seq;
         // the same behind a long LOAD: both erroneous commands are still in the FIFO at the W1C
         push(OP_LDW, BIG_W, KMAX);
         push(OP_ILLEGAL, W0, 4);                       // err_illegal
-        push(OP_LDI, 32'h0001_0004, 4);                // err_align
+        push(OP_LDI, DTCM_BASE + 32'h4, 4);                // err_align
         csr_wr(CSR_NPU_STATUS, ST_ERR_MASK);
         expect_errs("W1C while queued", (32'd1 << ST_ERR_ILLEGAL) | (32'd1 << ST_ERR_ALIGN));
     endtask
@@ -499,7 +500,7 @@ class mac_d23_seq extends mac_base_seq;
         drain();
         clear_errors();
         push(OP_ILLEGAL, W0, 4);                       // err_illegal and err_align, to be cleared by the W1C
-        push(OP_LDI, 32'h0001_0004, 4);
+        push(OP_LDI, DTCM_BASE + 32'h4, 4);
         expect_errs("D23 setup", (32'd1 << ST_ERR_ILLEGAL) | (32'd1 << ST_ERR_ALIGN));
         push(OP_MAC, 0, 6);                            // err_k, set at the end of its CHECK cycle
         repeat (d) begin
@@ -603,13 +604,13 @@ class mac_mem_mirror_check_seq extends mac_base_seq;
         rng = 32'h3141_5926;
         drain();
         fill_random(DTCM_BASE, DTCM_BYTES / 4);
-        push(OP_LDW, 32'h0001_C000, KMAX);
-        push(OP_LDI, 32'h0001_4000, KMAX);
+        push(OP_LDW, DTCM_BASE + 32'hC000, KMAX);
+        push(OP_LDI, DTCM_BASE + 32'h4000, KMAX);
         push(OP_MAC, 0, KMAX, 1'b1);
         check_all();
         drain();
         for (int n = 0; n < 64; n++) mem_write(DTCM_BASE + 4 * (next_rand() % (DTCM_BYTES / 4)), next_rand());
-        push(OP_LDW, 32'h0001_0000, KMAX);
+        push(OP_LDW, DTCM_BASE, KMAX);
         push(OP_MAC, 0, KMAX, 1'b0);
         check_all();
     endtask
