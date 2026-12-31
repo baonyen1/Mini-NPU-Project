@@ -91,6 +91,7 @@ $env:RV_PREFIX = "riscv-none-elf-"         # only if the binutils prefix is not 
 make -C model/c test                       # npu_ref (Task 10) and rv_iss (Task 12)
 make -C model/c xcheck                     # rv_iss vs the Python RefISS on every rv32i_check program (run run_all.py first)
 python -m pytest model/py/tests -v           # golden_int8 (Task 2b); needs numpy, pytest and gcc (cross-check with npu_ref)
+make -C sim/verilator test_ppu             # ppu.sv alone against npu_ref, 10,000 random vectors; Linux/WSL, needs Verilator
 make -C sim/verilator test_dtcm_dp         # dtcm_dp directed test, twice (empty memory, +DTCM fixture); Linux/WSL, needs Verilator
 
 # Finish a task: regression -> commit -> rebase on the teammate's work -> regression -> push
@@ -190,6 +191,12 @@ This is a small design *inspired by* CoralNPU (`google-coral/coralnpu`, commit `
 - Reply in the language the student writes in (usually Vietnamese). Keep technical terms, code and identifiers in English.
 - Everything committed is in English: code, comments, commit messages, spec, plans, notes, report. The one exception is `docs/glossary.md`, which is in Vietnamese by design.
 - Before creating or editing a plan, spec or report, load the documentation skill and `superpowers:writing-plans` (when installed).
+- **After each assigned task, write a task report** (rule set by Bảo, 2027-01-01). When the task's "done" tests have run, start a documentation subagent (Agent tool, `general-purpose`, told to load `engineering:documentation` when installed) that writes `docs/reports/YYYY-MM-DD-<task>.md`. Give it the plan task, the commit range and the log paths, not a finished story, and let it read the diff and logs itself. The report holds:
+  - what was built and why, with the design decisions the student must be able to defend
+  - files changed and who wrote them (student or Claude)
+  - tests run, each with its command, verdict line and tool, and what was **not** run
+  - open points and questions a reviewer is likely to ask
+  Check every number in the report against the logs before committing it. One report per plan task; small tasks of one block may share a report.
 - Plans go in `docs/superpowers/plans/YYYY-MM-DD-<name>.md`. Block notes go in `docs/<block>.md` (for example `docs/mac_engine.md`).
 
 ## 10. Gotchas (as of 2026-11-10; update this list when it changes)
@@ -210,4 +217,6 @@ This is a small design *inspired by* CoralNPU (`google-coral/coralnpu`, commit `
 - The retrained 784-64-32-10 export is committed in `model/py/export/` (2026-10-23, D14, spec O2). It was produced on Linux; regenerating it elsewhere may change the last bits, so the committed files are the reference.
 - `model/py/golden_int8.py` (Task 2b, 2026-10-23) is the integer oracle; the notebook imports it. Its unit tests are the gate: `python -m pytest model/py/tests -v`. They compile `model/c/npu_ref.c` with the host gcc for the cross-check.
 - Task 11 does not wait for Tấn's §6/§7.1 sign-off (spec D20, 2026-10-26): do not block on it. The freeze itself still needs both ticks in the spec header. What each student does next is the "Next actions" list in the Phase 1 plan.
+- `STORE_RESULT` and the PPU (plan 2027-01-01, Tasks 2 to 4) were written by Claude at Bảo's request on 2027-01-01: `npu_ref`, `rtl/npu/ppu.sv`, `mac_engine`, `dtcm_dp` port-B write; walkthrough in `docs/mac_engine.md` §8. Bảo still has to read them and be able to defend every line. They sit on branch `feat/ppu` until plan Task 6 passes, because §6 and §7.1 change and need Tấn's signature. The core cannot issue the command yet (`npu_top` zero-extends its 2-bit `cmd_op`, Task 5 is Tấn's). `mac_env` was only adapted to the new widths and has **not** been run again on QuestaSim.
+- `mac_engine_tb` no longer builds on a machine with 7 GB of RAM (g++ ran out of memory on the one large Verilator file, 2027-01-01); on QuestaSim it is one `vlog` as before.
 - `../SeniorProject1` is the Senior Project 1 repo (DFS, Q-learning). Only the core came over. Do not edit it from here.

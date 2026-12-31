@@ -1,6 +1,7 @@
 `timescale 1ns / 1ps
 
-// mac_engine_sva - the spec 10.6 assertions A-MAC-1..5 for mac_engine (Phase 2 Task 16). Bound into
+// mac_engine_sva - the spec 10.6 assertions A-MAC-1..5 for mac_engine (Phase 2 Task 16) and A-MAC-6 for
+// STORE_RESULT (spec 2026-12-23, 8.5; plan 2027-01-01, Task 4). Bound into
 // every mac_engine instance by tb/sva/mac_engine_bind.sv (bind mac_engine mac_engine_sva u_sva (...)), so
 // its inputs are the engine's own internal signals. A failure reports UVM_ERROR with the assertion ID, so a
 // UVM test fails on it (CLAUDE.md section 5: zero assertion failures). Each property also has a cover, so a
@@ -11,7 +12,8 @@ module mac_engine_sva
 (
     input logic                                  clk,
     input logic                                  rst_n,
-    input logic [1:0]                            state,          // state_q: 0 IDLE, 1 CHECK, 2 LOAD, 3 MAC
+    input logic [2:0]                            state,          // state_q: 0 IDLE, 1 CHECK, 2 LOAD, 3 MAC,
+                                                                 //          4 PARAM, 5 POST, 6 STORE
     input logic                                  fifo_do_push,   // cmd_fifo: a push is accepted
     input logic                                  fifo_pop,       // the FSM asks the FIFO for a pop
     input logic                                  fifo_full,
@@ -20,14 +22,17 @@ module mac_engine_sva
     input logic                                  rd_ready,
     input logic                                  b_req,
     input logic [QUAD_ADDR_W-1:0]                b_addr,
+    input logic                                  b_we,           // port-B write (STORE_RESULT)
     input logic                                  buf_we,         // WBUF/IBUF write strobe (wr_pend_q)
+    input logic [CMD_OP_W-1:0]                   head_op,        // op of the FIFO head
     input logic [31:0]                           head_k,         // K of the FIFO head (the command in CHECK)
     input logic [31:0]                           head_addr       // address of the FIFO head
 );
     import uvm_pkg::*;
     `include "uvm_macros.svh"
 
-    localparam logic [1:0] S_IDLE = 2'd0, S_CHECK = 2'd1, S_LOAD = 2'd2;
+    localparam logic [2:0] S_IDLE = 3'd0, S_CHECK = 3'd1, S_LOAD = 3'd2, S_PARAM = 3'd4, S_STORE = 3'd6;
+    localparam logic [34:0] STR_BOUND = 35'd32;          // STORE_RESULT, pop to IDLE (spec 2026-12-23, 8.4)
 
     default clocking cb @(posedge clk); endclocking
     default disable iff (!rst_n);
@@ -46,8 +51,8 @@ module mac_engine_sva
         else `uvm_error("A-MAC-2", "rd_ready while the engine has work")
     c_mac2: cover property (!rd_ready ##1 rd_ready);
 
-    // A-MAC-3: b_req only in LOAD; b_addr inside the DTCM
-    a_mac3_state: assert property (b_req |-> state == S_LOAD)
+    // A-MAC-3: b_req only in LOAD, or in PARAM (STORE_RESULT reads its parameters); b_addr inside the DTCM
+    a_mac3_state: assert property (b_req |-> (state == S_LOAD || state == S_PARAM))
         else `uvm_error("A-MAC-3", $sformatf("b_req in state %0d", $sampled(state)))
     a_mac3_addr: assert property (b_req |-> b_addr <= DTCM_QUADS - 1)
         else `uvm_error("A-MAC-3", $sformatf("b_addr %0d outside the DTCM", $sampled(b_addr)))
@@ -55,11 +60,11 @@ module mac_engine_sva
 
     // A-MAC-3, which quads: the n-th b_req after a CHECK reads quad (addr - DTCM_BASE)/16 + n of that
     // command (spec 6.2, 6.3), so the first read starts at the command's address and the reads are
-    // consecutive. exp_qaddr_q is loaded in every CHECK (a dropped command issues no b_req before the
+    // consecutive. For STORE_RESULT that is the address of the parameter block, which cmd_k carries. exp_qaddr_q is loaded in every CHECK (a dropped command issues no b_req before the
     // next CHECK) and advances by one per b_req. The 12-bit check above alone holds for any b_addr.
     logic [QUAD_ADDR_W-1:0] exp_qaddr_q;
     logic [31:0]            head_off;
-    assign head_off = head_addr - DTCM_BASE;
+    assign head_off = ((head_op == OP_STR) ? head_k : head_addr) - DTCM_BASE;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n)                 exp_qaddr_q <= '0;
@@ -78,11 +83,13 @@ module mac_engine_sva
         else `uvm_error("A-MAC-4", $sformatf("WBUF/IBUF written in state %0d", $sampled(state)))
     c_mac4: cover property (buf_we);
 
-    // A-MAC-5: a popped command is back in IDLE within K/4 + 3 cycles. run_q counts the non-IDLE cycles
+    // A-MAC-5: a popped command is back in IDLE within K/4 + 3 cycles, a STORE_RESULT (whose cmd_k is an
+    // address) within STR_BOUND. run_q counts the non-IDLE cycles
     // before the current one; the command's bound is taken from the FIFO head in its CHECK cycle (35 bits,
     // so a large K cannot wrap the bound).
     logic [34:0] run_q, lim_q, lim_now;
-    assign lim_now = (state == S_CHECK) ? (35'(head_k) >> 2) + 35'd3 : lim_q;
+    assign lim_now = (state != S_CHECK) ? lim_q :
+                     (head_op == OP_STR) ? STR_BOUND : (35'(head_k) >> 2) + 35'd3;
 
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -95,7 +102,17 @@ module mac_engine_sva
     end
 
     a_mac5: assert property ((state != S_IDLE) |-> (run_q + 35'd1 <= lim_now))
-        else `uvm_error("A-MAC-5", $sformatf("command busy for %0d cycles, bound K/4+3 = %0d",
+        else `uvm_error("A-MAC-5", $sformatf("command busy for %0d cycles, bound %0d (K/4+3, or 32 for STORE_RESULT)",
                                              $sampled(run_q) + 35'd1, $sampled(lim_now)))
     c_mac5: cover property (state == S_CHECK ##1 state != S_IDLE);
+
+    // A-MAC-6: port B is written only in STORE, never in a cycle that also reads, and always exactly once
+    // per visit to STORE (one quad per STORE_RESULT)
+    a_mac6_state: assert property (b_we |-> state == S_STORE)
+        else `uvm_error("A-MAC-6", $sformatf("b_we in state %0d", $sampled(state)))
+    a_mac6_excl: assert property (!(b_we && b_req))
+        else `uvm_error("A-MAC-6", "port B read and written in one cycle")
+    a_mac6_once: assert property (b_we |=> !b_we)
+        else `uvm_error("A-MAC-6", "b_we for two cycles in a row")
+    c_mac6: cover property (b_we);
 endmodule

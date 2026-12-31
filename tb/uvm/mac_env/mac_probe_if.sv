@@ -7,7 +7,7 @@
 interface mac_probe_if (
     input logic       clk,
     input logic       rst_n,
-    input logic [1:0] state,              // mac_engine state_q: 0 IDLE, 1 CHECK, 2 LOAD, 3 MAC
+    input logic [2:0] state,              // mac_engine state_q: 0 IDLE, 1 CHECK, 2 LOAD, 3 MAC, 4 PARAM, 5 POST, 6 STORE
     input logic [$clog2(npu_pkg::FIFO_DEPTH + 1)-1:0] fifo_count,   // cmd_fifo count_q, 0..FIFO_DEPTH
     input logic       fifo_full
 );

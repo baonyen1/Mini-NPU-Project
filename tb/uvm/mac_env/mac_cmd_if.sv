@@ -21,7 +21,7 @@ interface mac_cmd_if (input logic clk);
     logic                  rst_n;
     logic                  cmd_valid;
     logic                  cmd_ready;
-    logic [1:0]            cmd_op;
+    logic [CMD_OP_W-1:0]   cmd_op;
     logic [31:0]           cmd_addr;
     logic [31:0]           cmd_k;
     logic                  cmd_clr;

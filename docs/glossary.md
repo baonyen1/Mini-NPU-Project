@@ -64,7 +64,7 @@ Mục lục: [1. Kiến trúc tổng thể](#1-kiến-trúc-tổng-thể) · [2.
 | **Signed / Unsigned** | Có dấu / không dấu: cùng chuỗi bit, hai cách hiểu. | `0x80000000` là −2³¹ (signed) hay 2³¹ (unsigned): lý do `slt` ≠ `sltu`. |
 | **CSR** (Control and Status Register) | Thanh ghi đặc biệt cho trạng thái và điều khiển. | `mcycle`, `minstret`, `npu_status` (0x7C0), `npu_busy_cyc` (0x7C1). |
 | **`mcycle` / `minstret`** | Bộ đếm số chu kỳ / số lệnh đã hoàn thành. | Dùng so sánh D0/D1 và tính tỉ lệ idle. |
-| **Sticky bit** | Bit lỗi đã bật thì giữ nguyên cho tới khi bị xóa có chủ đích. | `err_k`, `err_addr`, `err_illegal`, `err_align`. |
+| **Sticky bit** | Bit lỗi đã bật thì giữ nguyên cho tới khi bị xóa có chủ đích. | `err_k`, `err_addr`, `err_illegal`, `err_align`, `err_param`. |
 | **W1C** (Write-1-to-Clear) | Ghi 1 vào bit nào thì bit đó bị xóa. | Cách xóa các bit lỗi trong `npu_status`. |
 | **Trap / Exception** | Cơ chế nhảy vào trình xử lý khi có lỗi hoặc `ecall`. | Core chưa có; quyết định W2-1 còn mở. |
 | **Illegal instruction** | Mã lệnh không hợp lệ. | Hiện chạy như NOP; đề xuất cho halt trong mô phỏng. |
@@ -119,8 +119,11 @@ Mục lục: [1. Kiến trúc tổng thể](#1-kiến-trúc-tổng-thể) · [2.
 | **LOAD_WEIGHT / LOAD_INPUT** | Engine đọc K phần tử từ DTCM vào WBUF / IBUF. | funct3 000 / 001. |
 | **COMPUTE** | Chạy K/4 step; mỗi step, mỗi PE cộng 1 dot4 vào acc của nó. Cờ `clr` xóa acc trước. | funct3 010. |
 | **READ_RESULT** | Đọc một phần tử acc về thanh ghi core; chờ engine rảnh. | funct3 011. Đóng vai trò barrier. |
+| **STORE_RESULT** | Đưa 16 acc qua PPU rồi ghi một quad int8 về DTCM, chỉ bằng một lệnh. | funct3 100, `cmd_op` = 4 (spec 2026-12-23, mục 8). `rs1` = đích, `rs2` = khối tham số. |
+| **PPU** (Post-Processing Unit) | Khối cộng bias, requant và ReLU bằng phần cứng. | `rtl/npu/ppu.sv`, 1 làn, 18 chu kỳ cho 16 kết quả. |
+| **Khối tham số** | 32 byte trong DTCM cho một tile: `bias[0..3]`, `M`, `S`, 2 word dự trữ. | `STORE_RESULT` tự đọc, nên tham số luôn đi cùng lệnh. |
 | **Barrier** | Điểm chặn: chờ mọi việc trước đó xong mới đi tiếp. | READ_RESULT chờ FIFO rỗng và FSM về IDLE. |
-| **FSM** (Finite-State Machine) | Máy trạng thái điều khiển. | IDLE → CHECK → LOAD hoặc MAC → IDLE. |
+| **FSM** (Finite-State Machine) | Máy trạng thái điều khiển. | IDLE → CHECK → LOAD hoặc MAC → IDLE; `STORE_RESULT`: CHECK → PARAM → POST → STORE → IDLE. |
 | **Operand** | Dữ liệu đầu vào của phép tính. | Trọng số và input. |
 
 ## 6. Số học và lượng tử hóa

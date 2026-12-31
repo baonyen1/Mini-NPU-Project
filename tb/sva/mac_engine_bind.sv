@@ -20,7 +20,9 @@ module mac_engine_bind;
         .rd_ready     (rd_ready),
         .b_req        (b_req),
         .b_addr       (b_addr),
+        .b_we         (b_we),
         .buf_we       (wr_pend_q),
+        .head_op      (head.op),
         .head_k       (head.k),
         .head_addr    (head.addr)
     );

@@ -9,6 +9,7 @@ rtl/top/npu_pkg.sv
 rtl/prim/npu_clk_gate.sv
 rtl/npu/cmd_fifo.sv
 rtl/npu/pe_array.sv
+rtl/npu/ppu.sv
 rtl/npu/mac_engine.sv
 tb/uvm/common/npu_dpi_pkg.sv
 tb/sva/mac_engine_sva.sv

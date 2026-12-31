@@ -12,7 +12,9 @@ module dtcm_model
     input  logic                    clk,
     input  logic                    b_req,
     input  logic [QUAD_ADDR_W-1:0]  b_addr,
-    output logic [PORT_B_W-1:0]     b_rdata
+    output logic [PORT_B_W-1:0]     b_rdata,
+    input  logic                    b_we,           // STORE_RESULT: write quad b_addr
+    input  logic [PORT_B_W-1:0]     b_wdata
 );
     localparam int unsigned WORDS = DTCM_BYTES / 4;
 
@@ -20,12 +22,14 @@ module dtcm_model
     logic [PORT_B_W-1:0] rdata_q;
     logic                valid_q = 1'b0;
     int unsigned         n_reads = 0;               // port-B reads since the last clear()
+    int unsigned         n_writes = 0;              // port-B writes since the last clear()
 
     initial clear();
 
     task automatic clear();
         for (int w = 0; w < WORDS; w++) mem[w] = 32'd0;
         n_reads = 0;
+        n_writes = 0;
     endtask
 
     task automatic write_word(input int unsigned word_idx, input logic [31:0] data);
@@ -38,6 +42,10 @@ module dtcm_model
         if (b_req) begin
             rdata_q <= {mem[4 * b_addr + 3], mem[4 * b_addr + 2], mem[4 * b_addr + 1], mem[4 * b_addr]};
             n_reads <= n_reads + 1;
+        end
+        if (b_we) begin
+            for (int i = 0; i < 4; i++) mem[4 * b_addr + i] <= b_wdata[32 * i +: 32];
+            n_writes <= n_writes + 1;
         end
     end
 

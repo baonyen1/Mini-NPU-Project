@@ -5,7 +5,7 @@
 // Verdict lines: "RESULT: PASS" or a $fatal with the first mismatch.
 //
 // Tests (names follow the plan): dtcm_last_word, dtcm_port_b_quad, plus byte enables, latency,
-// read-before-write, no aliasing over all 32768 words, concurrent ports, and the backdoor load
+// read-before-write, no aliasing over all 32768 words, concurrent ports, port B quad writes, and the backdoor load
 // (+DTCM=<file>; without the plusarg the memory must read as zero).
 // Waived for this testbench only: loop counters and helper arguments are plain ints, the DUT ports
 // are 12/14 bits wide, so truncation and unused upper bits are deliberate.
@@ -25,6 +25,8 @@ module dtcm_dp_tb;
     logic                     b_req = 1'b0;
     logic [QUAD_ADDR_W-1:0]   b_addr = '0;
     logic [PORT_B_W-1:0]      b_rdata;
+    logic                     b_we = 1'b0;
+    logic [PORT_B_W-1:0]      b_wdata = '0;
 
     dtcm_dp dut (.*);
 
@@ -62,6 +64,12 @@ module dtcm_dp_tb;
         @(posedge clk); #1;
         b_req = 1'b0;
         d = b_rdata;
+    endtask
+
+    task automatic b_write(input int unsigned q, input logic [127:0] d);
+        b_addr = q[QUAD_ADDR_W-1:0]; b_wdata = d; b_we = 1'b1;
+        @(posedge clk); #1;
+        b_we = 1'b0;
     endtask
 
     function automatic logic [31:0] pattern(input int unsigned w);
@@ -177,6 +185,54 @@ module dtcm_dp_tb;
         a_re = 1'b0; b_req = 1'b0;
         expect32("concurrent: port A result", a_rdata, 32'hFEED_0400);
         expect128("concurrent: port B result", b_rdata, {96'b0, 32'hFEED_2000});
+
+        // ---- port B write (STORE_RESULT, spec 2026-12-23, 8.4) -------------------------------
+        for (int w = 0; w < 12; w++) a_write(4096 + w, 32'h7700_0000 + w);        // quads 1024..1026
+        b_read(1024, r128);                                // b_rdata now holds quad 1024
+        b_write(1025, {32'hB3B3_0003, 32'hB2B2_0002, 32'hB1B1_0001, 32'hB0B0_0000});
+        expect128("a B write does not change b_rdata", b_rdata, r128);
+        for (int w = 0; w < 12; w++) begin
+            logic [31:0] want;
+            case (w)
+                4: want = 32'hB0B0_0000;                   // bits [31:0] go to word 4q
+                5: want = 32'hB1B1_0001;
+                6: want = 32'hB2B2_0002;
+                7: want = 32'hB3B3_0003;
+                default: want = 32'h7700_0000 + w;         // the quads on both sides are untouched
+            endcase
+            a_read(4096 + w, r32);
+            expect32($sformatf("B write, word %0d via A", w), r32, want);
+        end
+        b_read(1025, r128);
+        expect128("B write read back on B", r128, {32'hB3B3_0003, 32'hB2B2_0002, 32'hB1B1_0001, 32'hB0B0_0000});
+        b_write(DTCM_QUADS - 1, {4{32'h1A57_0A0D}});
+        a_read(WORDS - 1, r32);
+        expect32("B write to the last quad", r32, 32'h1A57_0A0D);
+
+        // B writes a quad while A writes another word, in the same bank: neither is lost
+        a_addr = 4096 + 9; a_wdata = 32'hAAAA_9999; a_we = 4'b0011; a_re = 1'b0;
+        b_write(1024, {4{32'h0B0B_0B0B}});
+        a_we = 4'b0;
+        a_read(4096 + 9, r32); expect32("A write concurrent with a B write", r32, 32'h7700_9999);
+        a_read(4096 + 1, r32); expect32("B write concurrent with an A write", r32, 32'h0B0B_0B0B);
+
+        // A reads a word in the cycle B writes it: the old word (read-before-write)
+        a_addr = 4096 + 2; a_re = 1'b1;
+        b_write(1024, {4{32'hC0DE_0001}});
+        a_re = 1'b0;
+        expect32("A read concurrent with a B write returns the old word", a_rdata, 32'h0B0B_0B0B);
+        a_read(4096 + 2, r32); expect32("B write visible on A afterwards", r32, 32'hC0DE_0001);
+
+        // both ports write one word: software must not do it (WAR rule); the RTL picks port B
+        a_addr = 4096 + 3; a_wdata = 32'hDEAD_0003; a_we = 4'hF;
+        b_write(1024, {4{32'hC0DE_0002}});
+        a_we = 4'b0;
+        a_read(4096 + 3, r32); expect32("both ports write one word: port B wins", r32, 32'hC0DE_0002);
+
+        // b_addr and b_wdata moving without b_we write nothing
+        b_addr = 13'd1024; b_wdata = '1;
+        @(posedge clk); #1;
+        a_read(4096, r32); expect32("no write without b_we", r32, 32'hC0DE_0002);
 
         // ---- no aliasing: unique value in every word, read back through both ports -----------
         for (int w = 0; w < WORDS; w++) a_write(w, pattern(w));

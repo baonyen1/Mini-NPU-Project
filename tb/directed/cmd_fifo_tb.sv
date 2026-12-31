@@ -21,7 +21,7 @@ module cmd_fifo_tb
 #(
     parameter int unsigned DEPTH = FIFO_DEPTH
 );
-    localparam int unsigned W = 67;              // the width mac_engine uses: op 2 + addr 32 + k 32 + clr 1
+    localparam int unsigned W = 68;              // the width mac_engine uses: op 3 + addr 32 + k 32 + clr 1
 
     logic           clk = 1'b0;
     logic           rst_n = 1'b0;
@@ -41,7 +41,7 @@ module cmd_fifo_tb
 
     function automatic logic [W-1:0] next_value();
         seq++;
-        return {3'b101, seq[31:0], ~seq[31:0]};
+        return {4'b0101, seq[31:0], ~seq[31:0]};
     endfunction
 
     task automatic check_outputs(input string where);

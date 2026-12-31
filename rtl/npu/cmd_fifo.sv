@@ -20,7 +20,7 @@
 module cmd_fifo
   import npu_pkg::*;
 #(
-    parameter int unsigned WIDTH = 67,           // mac_engine: op 2 + addr 32 + k 32 + clr 1
+    parameter int unsigned WIDTH = 68,           // mac_engine: op 3 + addr 32 + k 32 + clr 1
     parameter int unsigned DEPTH = FIFO_DEPTH    // >= 2
 )(
     input  logic             clk,

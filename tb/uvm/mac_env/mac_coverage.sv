@@ -20,7 +20,7 @@ class mac_coverage extends uvm_component;
     // op x K bins x K mod 4; MAC x clr x accumulator non-zero before the command.
     // The K bins are contiguous, so every K falls in exactly one (spec 10.5, D24).
     covergroup cg_cmd with function sample(npu_op_e op, bit [31:0] k, bit clr, bit acc_nz);
-        cp_op: coverpoint op;
+        cp_op: coverpoint op { ignore_bins store_result = {OP_STR}; }   // not issued by mac_env
         cp_k: coverpoint k {
             bins k0        = {0};
             bins k1_7      = {[1:7]};
@@ -68,11 +68,11 @@ class mac_coverage extends uvm_component;
         cp_push_while_full: coverpoint full { bins stall = {1}; }
     endgroup
 
-    // FSM transitions; READ_RESULT requested while the engine is busy. st is the 2-bit FSM state, or
+    // FSM transitions; READ_RESULT requested while the engine is busy. st is the FSM state (0..6), or
     // ST_IN_RESET while rst_n is low: a covergroup keeps its transition history across samples, so without
     // a sample in between, the last state before a reset and IDLE after it would form a transition (a
     // spurious load_idle, mac_idle or check_idle per reset). No bin starts or ends at ST_IN_RESET.
-    localparam bit [2:0] ST_IN_RESET = 3'd4;
+    localparam bit [2:0] ST_IN_RESET = 3'd7;
     covergroup cg_state with function sample(bit [2:0] st, bit read_busy);
         cp_tr: coverpoint st {
             bins idle_check  = (0 => 1);
@@ -139,7 +139,7 @@ class mac_coverage extends uvm_component;
                 cg_state.sample(ST_IN_RESET, 1'b0);          // breaks the transition history (see cg_state)
                 continue;
             end
-            cg_state.sample({1'b0, probe_vif.state}, cmd_vif.rd_req === 1'b1 && cmd_vif.rd_ready !== 1'b1);
+            cg_state.sample(probe_vif.state, cmd_vif.rd_req === 1'b1 && cmd_vif.rd_ready !== 1'b1);
             if (cmd_vif.cmd_valid === 1'b1) cg_fifo.sample(probe_vif.fifo_count, probe_vif.fifo_full);
         end
     endtask

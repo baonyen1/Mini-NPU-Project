@@ -40,7 +40,7 @@ module mac_engine_tb #(
     logic                    rst_n = 1'b0;
     logic                    cmd_valid = 1'b0;
     logic                    cmd_ready;
-    logic [1:0]              cmd_op = 2'd0;
+    logic [CMD_OP_W-1:0]     cmd_op = '0;
     logic [31:0]             cmd_addr = 32'd0;
     logic [31:0]             cmd_k = 32'd0;
     logic                    cmd_clr = 1'b0;
@@ -55,6 +55,8 @@ module mac_engine_tb #(
     logic                    b_req;
     logic [QUAD_ADDR_W-1:0]  b_addr;
     logic [PORT_B_W-1:0]     b_rdata;
+    logic                    b_we;
+    logic [PORT_B_W-1:0]     b_wdata;
 
     mac_engine #(.GATING_EN(GATING_EN)) dut (.*);
 
@@ -62,7 +64,9 @@ module mac_engine_tb #(
         .clk     (clk),
         .b_req   (b_req),
         .b_addr  (b_addr),
-        .b_rdata (b_rdata)
+        .b_rdata (b_rdata),
+        .b_we    (b_we),
+        .b_wdata (b_wdata)
     );
 
     initial forever #5 clk = ~clk;
@@ -78,6 +82,10 @@ module mac_engine_tb #(
     localparam logic [31:0] ERR_ADDR_B = 32'd1 << ST_ERR_ADDR;
     localparam logic [31:0] ERR_ILL_B = 32'd1 << ST_ERR_ILLEGAL;
     localparam logic [31:0] ERR_ALN_B = 32'd1 << ST_ERR_ALIGN;
+    localparam logic [31:0] ERR_PAR_B = 32'd1 << ST_ERR_PARAM;
+    localparam logic [31:0] STR_D = DTCM_BASE + 32'h2000;   // STORE_RESULT: destination and parameter
+    localparam logic [31:0] STR_P = DTCM_BASE + 32'h2100;   // block, clear of the hand and BIG operands
+    localparam int          STR_LAT_MAX = 32;               // busy cycles (spec 2026-12-23, 8.4)
 
     // HAND[4*i + j] = dot(row i, image j) of the hand case (Task 10 hand_4x4_k4)
     int hand_acc [16] = '{10, 1, -1280, -4, -10, -1, 1280, 4, 127, 127, -16256, 254, -128, 0, 16384, 256};
@@ -87,7 +95,8 @@ module mac_engine_tb #(
     int    n_status, n_value, n_buffer, n_other;       // mismatches in the current test
     int    n_failed = 0;
     string results [$];
-    int unsigned exp_reads = 0;                        // port-B reads expected so far (see load_quads)
+    int unsigned exp_reads = 0;                        // port-B reads expected so far (see exp_quads)
+    int unsigned exp_writes = 0;                       // port-B writes expected so far: 1 per good STORE_RESULT
 
     // Shadow of WBUF/IBUF: what each entry must hold after the LOADs pushed so far (spec 6.3). Only
     // entries written since the last reset are compared; the RTL buffers are not reset (spec 7.2).
@@ -114,6 +123,7 @@ module mac_engine_tb #(
         npu_ref_reset();
         u_dtcm.clear();
         exp_reads = 0;
+        exp_writes = 0;
         for (int s = 0; s < BUF_DEPTH; s++) begin
             wbuf_valid[s] = 1'b0;
             ibuf_valid[s] = 1'b0;
@@ -148,12 +158,13 @@ module mac_engine_tb #(
 
     int last_push_wait;                                // cycles the last push() waited for cmd_ready
 
-    // Port-B reads the engine must make: K/4 for a LOAD that passes every check, 0 for anything else.
+    // Port-B reads a LOAD must make: K/4 if it passes every check, 0 for any other command. For
+    // STORE_RESULT see str_fate below.
     // Written here from spec 6.3 independently of the RTL and of npu_ref; compare() checks the count
     // that dtcm_model saw, so a LOAD that reads one quad too many or too few is caught. (exp_reads is
     // declared with the bookkeeping above.)
 
-    function automatic int unsigned load_quads(input logic [1:0] op, input logic [31:0] addr, input logic [31:0] k);
+    function automatic int unsigned load_quads(input logic [CMD_OP_W-1:0] op, input logic [31:0] addr, input logic [31:0] k);
         longint unsigned last_byte;
         if (op != OP_LDW && op != OP_LDI) return 0;
         if (k == 0 || k > KMAX || k[1:0] != 2'b00) return 0;
@@ -163,14 +174,27 @@ module mac_engine_tb #(
         return k / 4;
     endfunction
 
-    // Called at the push: the WAR rule (spec 6.3 rule 5) keeps these DTCM words unchanged until the
-    // LOAD has run, so the quads can be taken now.
-    task automatic shadow_load(input logic [1:0] op, input logic [31:0] addr, input int unsigned quads);
+    // What a STORE_RESULT must do (spec 2026-12-23, 8.3), written here independently of the RTL and of
+    // npu_ref: 0 dropped in CHECK (no port-B access), 1 S is bad (2 reads), 2 executes (2 reads, 1 write).
+    function automatic int str_fate(input logic [31:0] dst, input logic [31:0] par);
+        longint unsigned dend;
+        logic [31:0] sword;
+        dend = longint'(DTCM_BASE) + DTCM_BYTES;
+        if (dst[3:0] != 4'h0 || par[3:0] != 4'h0) return 0;
+        if (dst < DTCM_BASE || longint'(dst) + 16 > dend) return 0;
+        if (par < DTCM_BASE || longint'(par) + 32 > dend) return 0;
+        sword = npu_ref_mem_read((par - DTCM_BASE) / 4 + 5);
+        return (sword >= 1 && sword <= 31) ? 2 : 1;
+    endfunction
+
+    // Called at the push. The data come from npu_ref's DTCM, which is in program order: a STORE_RESULT
+    // still queued in the engine has already written it. Core writes cannot come in between (WAR rule).
+    task automatic shadow_load(input logic [CMD_OP_W-1:0] op, input logic [31:0] addr, input int unsigned quads);
         int unsigned w;
         logic [PORT_B_W-1:0] q;
         for (int unsigned s = 0; s < quads; s++) begin
             w = ((addr - DTCM_BASE) >> 2) + 4 * s;
-            q = {u_dtcm.mem[w + 3], u_dtcm.mem[w + 2], u_dtcm.mem[w + 1], u_dtcm.mem[w]};
+            for (int i = 0; i < 4; i++) q[32 * i +: 32] = npu_ref_mem_read(w + i);
             if (op == OP_LDW) begin exp_wbuf[s] = q; wbuf_valid[s] = 1'b1; end
             else              begin exp_ibuf[s] = q; ibuf_valid[s] = 1'b1; end
         end
@@ -195,7 +219,7 @@ module mac_engine_tb #(
     endtask
 
     // Present one command and hold it until the engine accepts it. Consecutive calls are back to back.
-    task automatic push(input logic [1:0] op, input logic [31:0] addr, input logic [31:0] k, input logic clr);
+    task automatic push(input logic [CMD_OP_W-1:0] op, input logic [31:0] addr, input logic [31:0] k, input logic clr);
         int waited;
         waited = 0;
         cmd_op = op; cmd_addr = addr; cmd_k = k; cmd_clr = clr; cmd_valid = 1'b1;
@@ -210,6 +234,12 @@ module mac_engine_tb #(
             end
         end
         @(posedge clk);                                // accepted at this edge
+        if (op == OP_STR) begin                        // before the model runs it: dst may cover the block
+            int fate;
+            fate = str_fate(addr, k);
+            if (fate >= 1) exp_reads += 2;
+            if (fate == 2) exp_writes += 1;
+        end
         npu_ref_cmd(op, addr, k, clr);
         exp_reads += load_quads(op, addr, k);
         shadow_load(op, addr, load_quads(op, addr, k));
@@ -258,6 +288,8 @@ module mac_engine_tb #(
             report(0, $sformatf("%s: npu_status %08x, npu_ref %08x", where, st, npu_ref_status()));
         if (u_dtcm.n_reads !== exp_reads)
             report(2, $sformatf("%s: %0d port-B reads, expected %0d", where, u_dtcm.n_reads, exp_reads));
+        if (u_dtcm.n_writes !== exp_writes)
+            report(2, $sformatf("%s: %0d port-B writes, expected %0d", where, u_dtcm.n_writes, exp_writes));
         check_buffers(where);
         for (int idx = 0; idx < 16; idx++) begin
             rd_idx = idx;
@@ -269,6 +301,19 @@ module mac_engine_tb #(
         end
         rd_req = 1'b0;
         tick();
+    endtask
+
+    // The whole DTCM against the model's, so a STORE_RESULT that writes a wrong or a second place shows.
+    task automatic check_mem(input string where);
+        int bad;
+        bad = 0;
+        drain();
+        for (int w = 0; w < DTCM_BYTES / 4; w++)
+            if (u_dtcm.mem[w] !== npu_ref_mem_read(w)) begin
+                if (bad < 2) report(1, $sformatf("%s: DTCM word %0d = %08x, npu_ref %08x", where, w, u_dtcm.mem[w], npu_ref_mem_read(w)));
+                else n_value++;
+                bad++;
+            end
     endtask
 
     task automatic expect_errs(input string where, input logic [31:0] want);
@@ -341,7 +386,7 @@ module mac_engine_tb #(
     // Task 10's expect_dropped: run the hand case, overwrite its DTCM data with zeros, issue one
     // command, check exactly `want` error bits, then show that the buffers and accumulators are
     // unchanged (a dropped LOAD that wrongly ran would have pulled in the zeros).
-    task automatic expect_dropped(input logic [1:0] op, input logic [31:0] addr, input logic [31:0] k,
+    task automatic expect_dropped(input logic [CMD_OP_W-1:0] op, input logic [31:0] addr, input logic [31:0] k,
                                   input logic clr, input logic [31:0] want);
         string where;
         where = $sformatf("op %0d addr %08x k %0d clr %0d", op, addr, k, clr);
@@ -382,6 +427,7 @@ module mac_engine_tb #(
         push(OP_LDW, DTCM_END - 32'h10, 8, 1'b0);          // err_addr
         push(OP_ILLEGAL, W0, 4, 1'b0);                 // err_illegal
         push(OP_LDI, DTCM_BASE + 32'h4, 4, 1'b0);          // err_align
+        push(OP_STR, STR_D, STR_P, 1'b0);              // err_param: the block is 0 in these tests, so S = 0
         compare("set all errors");
         expect_errs("set all errors", ST_ERR_MASK);
     endtask
@@ -403,22 +449,25 @@ module mac_engine_tb #(
     // No X or Z on an output once reset is released (QuestaSim is 4-state).
     always @(negedge clk) begin
         if (rst_n) begin
-            if ($isunknown({cmd_ready, rd_ready, b_req, csr_rdata}))
-                report(2, $sformatf("X/Z on an output: cmd_ready %b rd_ready %b b_req %b csr_rdata %08x",
-                                    cmd_ready, rd_ready, b_req, csr_rdata));
-            if (b_req && $isunknown(b_addr)) report(2, "X/Z on b_addr while b_req");
+            if ($isunknown({cmd_ready, rd_ready, b_req, b_we, csr_rdata}))
+                report(2, $sformatf("X/Z on an output: cmd_ready %b rd_ready %b b_req %b b_we %b csr_rdata %08x",
+                                    cmd_ready, rd_ready, b_req, b_we, csr_rdata));
+            if ((b_req || b_we) && $isunknown(b_addr)) report(2, "X/Z on b_addr while b_req or b_we");
+            if (b_we && $isunknown(b_wdata)) report(2, "X/Z on b_wdata while b_we");
             if (rd_ready && $isunknown(rd_data)) report(2, "X/Z on rd_data while rd_ready");
         end
     end
 
-    // A-MAC-3 (b_req only in LOAD) and A-MAC-4 (buffers never written outside LOAD), white-box on
+    // A-MAC-3 (b_req only in LOAD and PARAM), A-MAC-6 (b_we only in STORE, never with b_req) and A-MAC-4 (buffers never written outside LOAD), white-box on
     // mac_engine's state_q and buffer write strobe until Phase 2 binds the SVA. A buffer write outside
     // LOAD is invisible in D0 but is lost in D1, where clk_mac is gated in IDLE (spec 8).
-    localparam logic [1:0] FSM_LOAD = 2'd2;            // mac_engine state_e encoding of LOAD
+    localparam logic [2:0] FSM_LOAD = 3'd2, FSM_PARAM = 3'd4, FSM_STORE = 3'd6;   // mac_engine state_e
     always @(negedge clk) begin
         if (rst_n) begin
-            if (b_req && dut.state_q !== FSM_LOAD)    report(2, $sformatf("A-MAC-3: b_req in state %0d", dut.state_q));
+            if (b_req && dut.state_q !== FSM_LOAD && dut.state_q !== FSM_PARAM) report(2, $sformatf("A-MAC-3: b_req in state %0d", dut.state_q));
             if (dut.wr_pend_q && dut.state_q !== FSM_LOAD) report(2, $sformatf("A-MAC-4: buffer write in state %0d", dut.state_q));
+            if (b_we && dut.state_q !== FSM_STORE) report(2, $sformatf("A-MAC-6: b_we in state %0d", dut.state_q));
+            if (b_we && b_req)                     report(2, "A-MAC-6: b_we and b_req in one cycle");
         end
     end
 
@@ -499,26 +548,26 @@ module mac_engine_tb #(
     endtask
 
     task automatic t_k0();
-        logic [1:0] ops [3] = '{OP_LDW, OP_LDI, OP_MAC};
+        logic [CMD_OP_W-1:0] ops [3] = '{OP_LDW, OP_LDI, OP_MAC};
         foreach (ops[o])
             for (int clr = 0; clr < 2; clr++)
                 expect_dropped(ops[o], 32'hFFFF_FFFF, 0, clr, 32'd0);  // the address must not even be checked
     endtask
 
     task automatic t_k_too_big();
-        logic [1:0]  ops [3] = '{OP_LDW, OP_LDI, OP_MAC};
+        logic [CMD_OP_W-1:0]  ops [3] = '{OP_LDW, OP_LDI, OP_MAC};
         logic [31:0] ks  [5] = '{1028, 2048, 32'h0001_0000, 32'h8000_0400, 32'hFFFF_FFFC};
         foreach (ops[o]) foreach (ks[n]) expect_dropped(ops[o], W0, ks[n], 1'b1, ERR_K_B);
     endtask
 
     task automatic t_k_mod4();
-        logic [1:0]  ops [3] = '{OP_LDW, OP_LDI, OP_MAC};
+        logic [CMD_OP_W-1:0]  ops [3] = '{OP_LDW, OP_LDI, OP_MAC};
         logic [31:0] ks  [6] = '{1, 2, 3, 6, 1022, 32'hFFFF_FFFF};
         foreach (ops[o]) foreach (ks[n]) expect_dropped(ops[o], W0, ks[n], 1'b1, ERR_K_B);
     endtask
 
     task automatic t_addr_oob();
-        logic [1:0] loads [2] = '{OP_LDW, OP_LDI};
+        logic [CMD_OP_W-1:0] loads [2] = '{OP_LDW, OP_LDI};
         foreach (loads[o]) begin
             expect_dropped(loads[o], DTCM_BASE - 32'h10, 4, 1'b0, ERR_ADDR_B);     // just below the DTCM
             expect_dropped(loads[o], 32'h0000_0000, 4, 1'b0, ERR_ADDR_B);     // ITCM
@@ -543,7 +592,7 @@ module mac_engine_tb #(
     endtask
 
     task automatic t_addr_misaligned();
-        logic [1:0] loads [2] = '{OP_LDW, OP_LDI};
+        logic [CMD_OP_W-1:0] loads [2] = '{OP_LDW, OP_LDI};
         foreach (loads[o]) begin
             expect_dropped(loads[o], DTCM_BASE + 32'h4, 4, 1'b0, ERR_ALN_B);
             expect_dropped(loads[o], DTCM_BASE + 32'h1, 4, 1'b0, ERR_ALN_B);
@@ -559,7 +608,7 @@ module mac_engine_tb #(
     endtask
 
     task automatic load_addr_wraps_32bit();
-        logic [1:0] loads [2] = '{OP_LDW, OP_LDI};
+        logic [CMD_OP_W-1:0] loads [2] = '{OP_LDW, OP_LDI};
         foreach (loads[o]) begin
             expect_dropped(loads[o], 32'hFFFF_FFF0, 8,    1'b0, ERR_ADDR_B);  // a + 4K wraps to 0x10
             expect_dropped(loads[o], 32'hFFFF_FFF0, 4,    1'b0, ERR_ADDR_B);  // a + 4K wraps to exactly 0
@@ -703,7 +752,7 @@ module mac_engine_tb #(
 
     task automatic t_w1c();
         logic [31:0] st;
-        logic [31:0] bits [4] = '{ERR_K_B, ERR_ADDR_B, ERR_ILL_B, ERR_ALN_B};
+        logic [31:0] bits [5] = '{ERR_K_B, ERR_ADDR_B, ERR_ILL_B, ERR_ALN_B, ERR_PAR_B};
         logic [31:0] left;
         reset_all();
         set_all_errors();
@@ -864,6 +913,7 @@ module mac_engine_tb #(
             if (cmd_ready !== 1'b1) report(2, $sformatf("%s: cmd_ready %b", when, cmd_ready));
             if (rd_ready !== 1'b1)  report(2, $sformatf("%s: rd_ready %b", when, rd_ready));
             if (b_req !== 1'b0)     report(2, $sformatf("%s: b_req %b", when, b_req));
+            if (b_we !== 1'b0)      report(2, $sformatf("%s: b_we %b", when, b_we));
             rd_req = 1'b1;
             for (int idx = 0; idx < 16; idx++) begin
                 rd_idx = idx;
@@ -887,7 +937,7 @@ module mac_engine_tb #(
     // one PE step) bounds an executed LOAD or COMPUTE from below by CHECK + K/4 = K/4 + 1. The
     // measured values are printed for the latency table.
     task automatic t_latency();
-        logic [1:0]  ops [9] = '{OP_LDW, OP_LDI, OP_LDW, OP_LDI, OP_LDW, OP_LDI, OP_MAC, OP_MAC, OP_MAC};
+        logic [CMD_OP_W-1:0]  ops [9] = '{OP_LDW, OP_LDI, OP_LDW, OP_LDI, OP_LDW, OP_LDI, OP_MAC, OP_MAC, OP_MAC};
         logic [31:0] ks  [9] = '{4,      4,      8,      8,      1024,   1024,   4,      8,      1024};
         int lat;
         reset_all();
@@ -910,7 +960,7 @@ module mac_engine_tb #(
 
         // Commands that do not execute (K = 0, every error, ILLEGAL) spend exactly one CHECK cycle.
         begin
-            logic [1:0]  dops   [6] = '{OP_MAC, OP_MAC, OP_LDW,        OP_LDW,        OP_LDI, OP_ILLEGAL};
+            logic [CMD_OP_W-1:0]  dops   [6] = '{OP_MAC, OP_MAC, OP_LDW,        OP_LDW,        OP_LDI, OP_ILLEGAL};
             logic [31:0] daddrs [6] = '{BIG_W,  BIG_W,  DTCM_BASE + 32'h4, 32'h0000_0000, BIG_W,  BIG_W};
             logic [31:0] dks    [6] = '{0,      6,      4,             4,             1028,   4};
             for (int n = 0; n < 6; n++) begin
@@ -928,7 +978,7 @@ module mac_engine_tb #(
             end
         end
         compare("latency, dropped commands");
-        expect_errs("latency, dropped commands", ST_ERR_MASK);
+        expect_errs("latency, dropped commands", ST_ERR_MASK & ~ERR_PAR_B);
     endtask
 
     // Spec 8: clk_mac (white-box, dut.clk_mac) has an edge at the end of a cycle exactly when
@@ -939,7 +989,7 @@ module mac_engine_tb #(
     always @(posedge dut.clk_mac) n_gclk++;
 
     task automatic t_clock_gate();
-        logic [1:0]  ops [4] = '{OP_LDW, OP_LDI, OP_MAC, OP_ILLEGAL};
+        logic [CMD_OP_W-1:0]  ops [4] = '{OP_LDW, OP_LDI, OP_MAC, OP_ILLEGAL};
         logic [31:0] ks  [4] = '{1024, 8, 8, 4};
         int edges, cycles;
         reset_all();
@@ -971,12 +1021,296 @@ module mac_engine_tb #(
         expect_errs("clock gate", ERR_ILL_B);
     endtask
 
+    // ---- STORE_RESULT (spec 2026-12-23, 8.3 to 8.5) --------------------------------------------
+    task automatic put_param(input logic [31:0] a, input int b0, input int b1, input int b2, input int b3,
+                             input logic [31:0] mm, input logic [31:0] ss);
+        mem_write(a +  0, b0);
+        mem_write(a +  4, b1);
+        mem_write(a +  8, b2);
+        mem_write(a + 12, b3);
+        mem_write(a + 16, mm);
+        mem_write(a + 20, ss);
+        mem_write(a + 24, 32'd0);
+        mem_write(a + 28, 32'd0);
+    endtask
+
+    // The hand case has 16 different accumulators; with four different biases every byte position is
+    // told apart. {image 3, 2, 1, 0}, neuron 3 in the top byte: (acc + bias + 1) >> 1, clamped, by hand
+    // (the same numbers as test_str_layout in model/c/tests/test_npu_ref.c).
+    localparam logic [31:0] STR_HAND [4] = '{{8'd0, 8'd79, 8'd5, 8'd10}, {8'd20, 8'd79, 8'd10, 8'd6},
+                                             {8'd127, 8'd0, 8'd127, 8'd0}, {8'd127, 8'd127, 8'd12, 8'd3}};
+
+    task automatic check_str_hand(input string where, input logic [31:0] dst);
+        for (int j = 0; j < 4; j++)
+            if (u_dtcm.mem[(dst - DTCM_BASE) / 4 + j] !== STR_HAND[j])
+                report(1, $sformatf("%s: result word %0d = %08x, by hand %08x", where, j,
+                                    u_dtcm.mem[(dst - DTCM_BASE) / 4 + j], STR_HAND[j]));
+    endtask
+
+    task automatic t_str_layout();
+        reset_all();
+        hand_setup();
+        put_param(STR_P, 10, 20, 30, 40, 1, 1);
+        fill(STR_D - 16, 12, 32'hA5A5_A5A5);           // guard quads on both sides
+        hand_run();
+        push(OP_STR, STR_D, STR_P, 1'b1);              // clr must be ignored
+        compare("hand");
+        check_mem("hand");
+        check_str_hand("hand", STR_D);
+        expect_errs("hand", 32'd0);
+        check_hand("accumulators kept");
+        push(OP_MAC, 32'd0, 4, 1'b1);                  // WBUF and IBUF kept: recompute, store again
+        push(OP_STR, STR_D + 16, STR_P, 1'b0);
+        compare("recompute");
+        check_mem("recompute");
+        check_str_hand("recompute", STR_D + 16);
+        // negative results, saturation and wrap-around through the engine; npu_ref is the golden
+        put_param(STR_P, 32'h7FFF_FFFF, -1280, 16000, -300, 32'hFFFF_FFFB, 3);
+        push(OP_STR, STR_D, STR_P, 1'b0);
+        compare("wrap");
+        check_mem("wrap");
+    endtask
+
+    // One STORE_RESULT that must be dropped: exactly one error bit, no write, accumulators kept.
+    task automatic str_dropped(input logic [31:0] dst, input logic [31:0] par, input logic [31:0] ss, input logic [31:0] want);
+        string where;
+        where = $sformatf("dst %08x par %08x S %08x", dst, par, ss);
+        put_param(STR_P, 10, 20, 30, 40, 1, ss);
+        push(OP_STR, dst, par, 1'b0);
+        compare(where);
+        check_mem(where);
+        expect_errs(where, want);
+        csr_write(CSR_NPU_STATUS, ST_ERR_MASK);
+    endtask
+
+    task automatic t_str_errors();
+        reset_all();
+        fill_random(DTCM_END - 64, 16);
+        hand_setup();
+        hand_run();
+        drain();
+        str_dropped(STR_D + 4,  STR_P,     1, ERR_ALN_B);
+        str_dropped(STR_D + 8,  STR_P,     1, ERR_ALN_B);
+        str_dropped(STR_D + 1,  STR_P,     1, ERR_ALN_B);
+        str_dropped(STR_D,      STR_P + 4, 1, ERR_ALN_B);
+        str_dropped(STR_D,      STR_P + 8, 1, ERR_ALN_B);
+        str_dropped(STR_D,      STR_P + 2, 1, ERR_ALN_B);
+        str_dropped(DTCM_END,   STR_P,     1, ERR_ADDR_B);
+        str_dropped(DTCM_BASE - 16, STR_P, 1, ERR_ADDR_B);
+        str_dropped(32'hFFFF_FFF0,  STR_P, 1, ERR_ADDR_B);          // dst + 16 wraps to 0
+        str_dropped(32'd0,          STR_P, 1, ERR_ADDR_B);
+        str_dropped(STR_D, DTCM_END - 16,  1, ERR_ADDR_B);          // half of the block is inside
+        str_dropped(STR_D, DTCM_END,       1, ERR_ADDR_B);
+        str_dropped(STR_D, DTCM_BASE - 16, 1, ERR_ADDR_B);
+        str_dropped(STR_D, 32'hFFFF_FFE0,  1, ERR_ADDR_B);          // par + 32 wraps to 0
+        str_dropped(STR_D, 32'd0,          1, ERR_ADDR_B);          // K = 0 is a no-op, address 0 is not
+        str_dropped(STR_D, STR_P, 0,              ERR_PAR_B);
+        str_dropped(STR_D, STR_P, 32,             ERR_PAR_B);
+        str_dropped(STR_D, STR_P, 33,             ERR_PAR_B);       // S[4:0] = 1: the whole word counts
+        str_dropped(STR_D, STR_P, 32'h8000_0001,  ERR_PAR_B);
+        str_dropped(STR_D, STR_P, 32'hFFFF_FFFF,  ERR_PAR_B);
+        // order: align, then range, then S
+        str_dropped(DTCM_END + 4, STR_P,     0, ERR_ALN_B);
+        str_dropped(DTCM_END,     STR_P + 4, 0, ERR_ALN_B);
+        str_dropped(DTCM_END,     STR_P,     0, ERR_ADDR_B);
+        check_hand("accumulators kept");
+        // the other values of the 3-bit cmd_op are ILLEGAL
+        for (int op = 5; op < 8; op++) begin
+            push(op, STR_D, STR_P, 1'b0);
+            compare($sformatf("op %0d", op));
+            check_mem($sformatf("op %0d", op));
+            expect_errs($sformatf("op %0d", op), ERR_ILL_B);
+            csr_write(CSR_NPU_STATUS, ST_ERR_MASK);
+        end
+        // and the engine still works
+        put_param(STR_P, 10, 20, 30, 40, 1, 1);
+        push(OP_STR, STR_D, STR_P, 1'b0);
+        compare("after the errors");
+        check_str_hand("after the errors", STR_D);
+    endtask
+
+    // cmd_k carries an address: K > KMAX and K = 0 must not be applied to it (plan, review point 2).
+    task automatic t_str_param_addr_not_k();
+        reset_all();
+        hand_setup();
+        put_param(DTCM_BASE + 32'h800, 10, 20, 30, 40, 1, 1);
+        hand_run();
+        push(OP_STR, STR_D, DTCM_BASE + 32'h800, 1'b0);
+        compare("block at base + 0x800");
+        check_str_hand("block at base + 0x800", STR_D);
+        expect_errs("block at base + 0x800", 32'd0);
+    endtask
+
+    task automatic t_str_legal_edges();
+        reset_all();
+        fill_random(DTCM_BASE, 64);
+        fill_random(DTCM_END - 256, 64);
+        hand_setup();
+        hand_run();
+        drain();
+        put_param(DTCM_END - 32, 10, 20, 30, 40, 1, 1);
+        push(OP_STR, DTCM_BASE, DTCM_END - 32, 1'b0);          // first quad; block = the last 32 bytes
+        compare("first quad");
+        check_mem("first quad");
+        check_str_hand("first quad", DTCM_BASE);
+        push(OP_STR, DTCM_END - 16, DTCM_END - 32, 1'b0);      // last quad; overwrites its own M and S
+        compare("last quad");
+        check_mem("last quad");
+        check_str_hand("last quad", DTCM_END - 16);
+        put_param(DTCM_BASE, 10, 20, 30, 40, 1, 1);            // block = the first 32 bytes
+        push(OP_STR, DTCM_BASE + DTCM_BYTES / 2, DTCM_BASE, 1'b0);
+        compare("first block");
+        check_mem("first block");
+        check_str_hand("first block", DTCM_BASE + DTCM_BYTES / 2);
+        expect_errs("legal edges", 32'd0);
+    endtask
+
+    // STORE_RESULT then LOAD_INPUT from the same quad, back to back in the FIFO: the LOAD must see the
+    // new data (plan, review point 4). WBUF rows pick one lane each, so acc[4i + j] is byte 4j + i.
+    task automatic t_str_then_ldi();
+        reset_all();
+        hand_setup();
+        put_param(STR_P, 10, 20, 30, 40, 1, 1);
+        fill(STR_D, 4, 32'h5555_5555);
+        mem_write(W0 + 32'h40, pack4(1, 0, 0, 0));
+        mem_write(W0 + 32'h44, pack4(0, 1, 0, 0));
+        mem_write(W0 + 32'h48, pack4(0, 0, 1, 0));
+        mem_write(W0 + 32'h4C, pack4(0, 0, 0, 1));
+        hand_run();
+        push(OP_STR, STR_D, STR_P, 1'b0);
+        push(OP_LDI, STR_D, 4, 1'b0);
+        push(OP_LDW, W0 + 32'h40, 4, 1'b0);
+        push(OP_MAC, 32'd0, 4, 1'b1);
+        compare("STR, LDI");
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) expect_acc("STR, LDI", 4 * i + j, 32'(STR_HAND[j][8 * i +: 8]));
+        // two in a row into the same quad: the second one wins
+        push(OP_STR, STR_D, STR_P, 1'b0);
+        push(OP_MAC, 32'd0, 4, 1'b0);
+        push(OP_STR, STR_D, STR_P, 1'b0);
+        compare("STR, MAC, STR");
+        check_mem("STR, MAC, STR");
+    endtask
+
+    task automatic str_busy(input string where, input logic [31:0] dst, input logic [31:0] par, output int lat);
+        drain();
+        csr_addr    = CSR_NPU_STATUS;
+        n_busy_seen = 0;
+        count_busy  = 1'b1;
+        push(OP_STR, dst, par, 1'b0);
+        drain();
+        count_busy = 1'b0;
+        lat = n_busy_seen;
+        $display("  latency STORE_RESULT, %s: %0d busy cycles", where, lat);
+    endtask
+
+    // Busy cycles from the pop (CHECK) to IDLE, and D1's clk_mac edges (busy + 1, as in t_clock_gate).
+    task automatic t_str_latency();
+        int lat;
+        reset_all();
+        put_param(STR_P, 1, 2, 3, 4, 1, 1);
+        put_param(STR_P + 32, 1, 2, 3, 4, 1, 0);
+        n_gclk = 0;
+        str_busy("executed", STR_D, STR_P, lat);
+        if (lat > STR_LAT_MAX) report(2, $sformatf("STORE_RESULT took %0d cycles, bound %0d", lat, STR_LAT_MAX));
+        if (lat < 19)          report(2, $sformatf("STORE_RESULT took %0d cycles: 16 results, 2 reads and a write need more", lat));
+        repeat (5) tick();
+        if (GATING_EN && n_gclk != lat + 1)
+            report(2, $sformatf("D1: STORE_RESULT gave %0d clk_mac edges, expected busy %0d + 1", n_gclk, lat));
+        str_busy("bad S", STR_D, STR_P + 32, lat);
+        if (lat > 4)  report(2, $sformatf("STORE_RESULT with a bad S took %0d cycles, expected at most 4", lat));
+        str_busy("bad address", 32'd0, STR_P, lat);
+        if (lat != 1) report(2, $sformatf("STORE_RESULT with a bad address took %0d cycles, expected 1 (CHECK)", lat));
+        compare("latency");
+        check_mem("latency");
+        expect_errs("latency", ERR_PAR_B | ERR_ADDR_B);
+    endtask
+
+    // Asynchronous reset in every cycle of a STORE_RESULT: idle at once, at most the one full quad
+    // written, and the next STORE_RESULT is right.
+    task automatic t_str_reset();
+        for (int c = 0; c < 28; c++) begin
+            reset_all();
+            hand_setup();
+            put_param(STR_P, 10, 20, 30, 40, 1, 1);
+            hand_run();
+            drain();
+            push(OP_STR, STR_D, STR_P, 1'b0);
+            repeat (c) tick();
+            rst_n = 1'b0;
+            #1;
+            if (rd_ready !== 1'b1 || b_we !== 1'b0 || b_req !== 1'b0)
+                report(2, $sformatf("reset in cycle %0d: rd_ready %b b_we %b b_req %b", c, rd_ready, b_we, b_req));
+            tick();
+            tick();
+            rst_n = 1'b1;
+            tick();
+            repeat (30) tick();
+            if (u_dtcm.n_writes > 1) report(2, $sformatf("reset in cycle %0d: %0d writes", c, u_dtcm.n_writes));
+            model_reset();
+            hand_setup();
+            put_param(STR_P, 10, 20, 30, 40, 1, 1);
+            hand_run();
+            push(OP_STR, STR_D, STR_P, 1'b0);
+            compare($sformatf("after a reset in cycle %0d", c));
+            check_str_hand($sformatf("after a reset in cycle %0d", c), STR_D);
+        end
+    endtask
+
+    // Random mix of all five commands, queued back to back, over a small region so that STORE_RESULT
+    // results are loaded again as inputs and weights. The parameter blocks sit apart and are never
+    // written by a command, except that some STORE_RESULTs point at a bad block or address.
+    task automatic t_str_random();
+        localparam int N_CMD = 1500;
+        int unsigned r, n_str;
+        logic [31:0] par, dst, k;
+        reset_all();
+        rng = 32'h0570_4E01;
+        fill_random(DTCM_BASE, 1024);                      // 256 quads of data
+        for (int p = 0; p < 32; p++) begin                 // 32 blocks; 30 and 31 have a bad S
+            rng = xorshift32(rng);
+            r   = rng;
+            put_param(STR_P + 32 * p, $signed(rng) >>> 14, $signed(rng) >>> 16, $signed(rng) >>> 12, $signed({rng[15:0], rng[31:16]}) >>> 15,
+                      1 + (r % 200), p == 30 ? 0 : p == 31 ? 40 : 1 + p);
+        end
+        push(OP_LDW, DTCM_BASE, 64, 1'b0);
+        push(OP_LDI, DTCM_BASE + 32'h200, 64, 1'b0);
+        push(OP_MAC, 32'd0, 64, 1'b1);
+        n_str = 0;
+        for (int n = 0; n < N_CMD; n++) begin
+            rng = xorshift32(rng);
+            r   = rng;
+            k   = 4 * (1 + r[11:8]);                       // 4..64: only entries written above
+            dst = DTCM_BASE + 16 * r[31:24];
+            case (r[2:0])
+                0:       push(OP_LDW, DTCM_BASE + 16 * (r[31:24] % 240), k, 1'b0);
+                1, 2:    push(OP_LDI, DTCM_BASE + 16 * (r[31:24] % 240), k, 1'b0);
+                3, 4:    push(OP_MAC, 32'd0, k, r[12]);
+                default: begin
+                    par = STR_P + 32 * r[17:13];
+                    if (r[23:19] == 0) dst = dst + 4;
+                    if (r[23:19] == 1) par = 32'd64;
+                    push(OP_STR, dst, par, r[12]);
+                    n_str++;
+                end
+            endcase
+            if ((n % 100) == 99) begin
+                compare($sformatf("after %0d commands", n + 1));
+                check_mem($sformatf("after %0d commands", n + 1));
+            end
+        end
+        $display("  t_str_random: %0d commands, %0d STORE_RESULT, %0d quads written", N_CMD, n_str, u_dtcm.n_writes);
+        if (n_str < 400 || u_dtcm.n_writes < 300) report(2, "t_str_random: too few STORE_RESULTs");
+    endtask
+
     // ---- runner --------------------------------------------------------------------------------
     string TESTS [$] = '{
         "t_single_k4", "t_k8_layout", "t_k_kmax", "t_k0", "t_k_too_big", "t_k_mod4", "t_addr_oob",
         "t_addr_misaligned", "load_addr_wraps_32bit", "compute_k0_clr_keeps_acc", "t_illegal",
         "t_clr_vs_acc", "t_stale_quads", "t_wrap", "t_fifo_full", "t_read_while_busy", "t_w1c",
-        "t_csr_write_semantics", "t_reset_state", "t_latency", "t_clock_gate"
+        "t_csr_write_semantics", "t_reset_state", "t_latency", "t_clock_gate",
+        "t_str_layout", "t_str_errors", "t_str_param_addr_not_k", "t_str_legal_edges", "t_str_then_ldi",
+        "t_str_latency", "t_str_reset", "t_str_random"
     };
 
     task automatic run_one(input string name);
@@ -1004,6 +1338,14 @@ module mac_engine_tb #(
             "t_reset_state":            t_reset_state();
             "t_latency":                t_latency();
             "t_clock_gate":             t_clock_gate();
+            "t_str_layout":             t_str_layout();
+            "t_str_errors":             t_str_errors();
+            "t_str_param_addr_not_k":   t_str_param_addr_not_k();
+            "t_str_legal_edges":        t_str_legal_edges();
+            "t_str_then_ldi":           t_str_then_ldi();
+            "t_str_latency":            t_str_latency();
+            "t_str_reset":              t_str_reset();
+            "t_str_random":             t_str_random();
             default: begin
                 $display("unknown test %s", name);
                 n_other++;

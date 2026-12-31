@@ -9,7 +9,7 @@
 //   0x0002_xxxx         SIM MMIO   passed out on mmio_* (SIM_CTRL, SIM_PUTC live in the testbench);
 //                                  reads return 0
 //   anything else                  reads 0, writes ignored (core policy W2-1 is still open)
-// The engine owns dtcm_dp port B (128-bit, read-only). The ITCM is fetch-only.
+// The engine owns dtcm_dp port B (128-bit; it writes only for STORE_RESULT). The ITCM is fetch-only.
 //
 // Reset (D18): rst_n is the board/testbench reset, active low, asynchronous. One two-flop
 // synchronizer turns it into rst_n_sync (async assert, sync release), the name spec 8 uses.
@@ -130,6 +130,8 @@ module npu_top
     logic                   b_req;
     logic [QUAD_ADDR_W-1:0] b_addr;
     logic [PORT_B_W-1:0]    b_rdata;
+    logic                   b_we;
+    logic [PORT_B_W-1:0]    b_wdata;
 
     dtcm_dp u_dtcm (
         .clk    (clk),
@@ -140,7 +142,9 @@ module npu_top
         .a_rdata(dtcm_a_rdata),
         .b_req  (b_req),
         .b_addr (b_addr),
-        .b_rdata(b_rdata)
+        .b_rdata(b_rdata),
+        .b_we   (b_we),
+        .b_wdata(b_wdata)
     );
 
     // The DTCM answers one cycle after a read request; remember whether that request was the
@@ -165,7 +169,8 @@ module npu_top
     ) u_mac_engine (
         .cmd_valid (cmd_valid),
         .cmd_ready (cmd_ready),
-        .cmd_op    (cmd_op),
+        .cmd_op    (CMD_OP_W'(cmd_op)),          // the core still drives 2 bits: no STORE_RESULT until
+                                                 // plan 2027-01-01, Task 5 widens it
         .cmd_addr  (cmd_addr),
         .cmd_k     (cmd_k),
         .cmd_clr   (cmd_clr),
@@ -180,6 +185,8 @@ module npu_top
         .b_req     (b_req),
         .b_addr    (b_addr),
         .b_rdata   (b_rdata),
+        .b_we      (b_we),
+        .b_wdata   (b_wdata),
         .clk       (clk),
         .rst_n     (rst_n_sync)
     );

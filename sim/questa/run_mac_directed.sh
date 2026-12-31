@@ -13,7 +13,7 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) LIB=out/npu_ref.dll ;; *) LIB=out/np
 gcc -std=c99 -O1 -shared -fPIC -I"$ROOT/model/c" -o "$LIB" "$ROOT/model/c/npu_ref.c" || exit 1
 vlib out/work_mac >/dev/null
 vlog -sv -work out/work_mac \
-     "$ROOT/rtl/top/npu_pkg.sv" "$ROOT/rtl/prim/npu_clk_gate.sv" "$ROOT/rtl/npu/cmd_fifo.sv" "$ROOT/rtl/npu/pe_array.sv" "$ROOT/rtl/npu/mac_engine.sv" \
+     "$ROOT/rtl/top/npu_pkg.sv" "$ROOT/rtl/prim/npu_clk_gate.sv" "$ROOT/rtl/npu/cmd_fifo.sv" "$ROOT/rtl/npu/pe_array.sv" "$ROOT/rtl/npu/ppu.sv" "$ROOT/rtl/npu/mac_engine.sv" \
      "$ROOT/tb/uvm/common/npu_dpi_pkg.sv" "$ROOT/tb/directed/dtcm_model.sv" "$ROOT/tb/directed/mac_engine_tb.sv" \
      > out/mac_vlog.log 2>&1 || { cat out/mac_vlog.log; exit 1; }
 PLUS=""

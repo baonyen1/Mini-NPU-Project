@@ -429,23 +429,25 @@ endclass
 
 class mac_w1c_seq extends mac_base_seq;
     `uvm_object_utils(mac_w1c_seq)
+    // the four errors the four commands of mac_env can raise; err_param needs a STORE_RESULT
+    localparam bit [31:0] ERR_FOUR = ST_ERR_MASK & ~(32'd1 << ST_ERR_PARAM);
     function new(string name = "mac_w1c_seq"); super.new(name); endfunction
     task set_all_errors(string where = "all four set");
         push(OP_MAC, 0, 6);                            // err_k
         push(OP_LDW, DTCM_END - 32'h10, 8);                // err_addr
         push(OP_ILLEGAL, W0, 4);                       // err_illegal
         push(OP_LDI, DTCM_BASE + 32'h4, 4);                // err_align
-        expect_errs(where, ST_ERR_MASK);
+        expect_errs(where, ERR_FOUR);
     endtask
     task body();
         bit [31:0] bits [4] = '{32'd1 << ST_ERR_K, 32'd1 << ST_ERR_ADDR, 32'd1 << ST_ERR_ILLEGAL, 32'd1 << ST_ERR_ALIGN};
         bit [31:0] left;
         set_all_errors();
         csr_wr(CSR_NPU_STATUS, 0);                     // writing 0 clears nothing
-        expect_errs("write 0", ST_ERR_MASK);
+        expect_errs("write 0", ERR_FOUR);
         csr_wr(CSR_NPU_STATUS, 32'h0000_0007);         // RO bits: no effect
-        expect_errs("write RO bits", ST_ERR_MASK);
-        left = ST_ERR_MASK;
+        expect_errs("write RO bits", ERR_FOUR);
+        left = ERR_FOUR;
         foreach (bits[b]) begin                        // one bit at a time
             csr_wr(CSR_NPU_STATUS, bits[b]);
             left &= ~bits[b];

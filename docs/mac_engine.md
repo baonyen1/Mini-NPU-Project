@@ -2,16 +2,19 @@
 
 Block note for the MAC engine (spec §7, plan Phase 1 Task 11). The spec is normative; this note records how the RTL meets it: the exact cycle timing and latency per op (spec §7.2 asks for them here, for A-MAC-5), and the choices the spec left open. Owner: Track B (Bảo). The RTL was written by Claude at Bảo's request, stage by stage, on 2026-11-05 (plan Task 11 status row).
 
-Files: `rtl/npu/mac_engine.sv` (top, ports exactly spec §7.1), `rtl/npu/cmd_fifo.sv`, `rtl/npu/pe_array.sv`, `rtl/prim/npu_clk_gate.sv`. Constants come from `rtl/top/npu_pkg.sv`.
+`STORE_RESULT` and the PPU (§8) were added on 2027-01-01, also written by Claude at Bảo's request (spec 2026-12-23, section 8; plan 2027-01-01, Tasks 2 to 4). Sections 1 to 7 describe the four older commands; their timing did not change.
+
+Files: `rtl/npu/mac_engine.sv` (top, ports exactly spec §7.1 plus `b_we`, `b_wdata` and a 3-bit `cmd_op`), `rtl/npu/cmd_fifo.sv`, `rtl/npu/pe_array.sv`, `rtl/npu/ppu.sv`, `rtl/prim/npu_clk_gate.sv`. Constants come from `rtl/top/npu_pkg.sv`.
 
 ## 1. Structure and clock domains (spec §7.3)
 
 | Free clock `clk` | Gated clock `clk_mac` (from `npu_clk_gate`) |
 |---|---|
-| `cmd_fifo` (8 × 67 bit: op, addr, K, clr) | WBUF, IBUF (256 × 128 bit each, not reset) |
-| FSM `state_q` (IDLE, CHECK, LOAD, MAC) | buffer read registers `w_rd_q`, `x_rd_q` |
+| `cmd_fifo` (8 × 68 bit: op, addr, K, clr) | WBUF, IBUF (256 × 128 bit each, not reset) |
+| FSM `state_q` (IDLE, CHECK, LOAD, MAC, and PARAM, POST, STORE of §8) | buffer read registers `w_rd_q`, `x_rd_q` |
 | error bits `err_q`, `npu_busy_cyc` | `pe_array`: 16 dot4 PEs and 16 accumulators |
-| step counter, port-B request and address, buffer write strobe and index, MAC step flags | |
+| step counter, port-B request and address, buffer write strobe and index, MAC step flags | `ppu`: 3-stage pipeline and the result quad |
+| parameter registers `bias_q`, `m_q`, `s_q` | |
 
 `rd_data = acc[rd_idx]` and `csr_rdata` are combinational (spec §7.1, §7.3, D21). `rd_req` is not used: `rd_data` depends on `rd_idx` alone, and the core qualifies it with `rd_ready`.
 
@@ -30,7 +33,7 @@ Files: `rtl/npu/mac_engine.sv` (top, ports exactly spec §7.1), `rtl/npu/cmd_fif
 - **LOAD** walks steps s = 0..S−1, one per cycle: port-B read s in cycle c (`b_addr = base + s`), `b_rdata` valid in c+1, written into WBUF[s] or IBUF[s] at the end of c+1. LOAD lasts S+1 cycles and leaves after its last write.
 - **MAC** walks the same steps: WBUF[s] and IBUF[s] are read (synchronous RAM read) in cycle c, and the PE array adds the 16 dot products at the end of c+1; with clr, step 0 loads instead of adding. MAC lasts S+1 cycles and leaves after its last accumulate.
 
-Every buffer write happens in LOAD (A-MAC-4), `b_req` is 1 only in LOAD (A-MAC-3), and every accumulator update happens in MAC. That last-write-inside-the-state rule is what makes D1 cycle-identical to D0 (§4).
+Every buffer write happens in LOAD (A-MAC-4), `b_req` is 1 only in LOAD and PARAM (A-MAC-3), and every accumulator update happens in MAC. That last-write-inside-the-state rule is what makes D1 cycle-identical to D0 (§4).
 
 ## 3. Latency (A-MAC-5)
 
@@ -94,3 +97,34 @@ The suite (`tb/directed/mac_engine_tb.sv`) mirrors every command into `npu_ref` 
 An independent review on 2026-11-05 also ran D0 and D1 in lockstep from a scratch testbench (random command mix with random resets, several seeds of 200 000 cycles each) and compared the engine's outputs every cycle: no difference (its report: 0 mismatches per seed). That is supporting evidence, not the SC3 equivalence run, which is Phase 3 work.
 
 The Verilator simulation build of `mac_engine_tb` (`make -C sim/verilator test_mac_engine`) did not finish within one WSL session on Bảo's machine from stage 3 on (g++ on one large generated file); at stage 2 it gave the same counts as QuestaSim. QuestaSim is the reference for the suite, as the Phase 1 exit checklist asks.
+
+## 8. `STORE_RESULT` and the PPU (2027-01-01)
+
+One command replaces the firmware loop of 16 `READ_RESULT` plus bias, requantization and ReLU for a hidden layer. `cmd_addr` is the destination quad, `cmd_k` the address of the 32-byte parameter block (`bias[0..3]`, `M`, `S`, two reserved words that the engine ignores), `cmd_clr` is ignored. Semantics and errors: spec 2026-12-23, section 8.3.
+
+| Busy cycle | State | What happens |
+|---|---|---|
+| 0 | CHECK | pop; alignment, then range of both addresses. No K rule applies: `cmd_k` is an address |
+| 1 to 3 | PARAM | two port-B reads; `bias` arrives in cycle 2, `M` and `S` in cycle 3, where `S` is checked as a whole word |
+| 4 to 22 | POST | the PPU takes `acc[idx]`, idx 0..15, in cycles 4 to 19; three pipeline stages; `done` in cycle 22 |
+| 23 | STORE | one 128-bit write on port B |
+
+**24 busy cycles** for every executed `STORE_RESULT`, 4 with a bad `S`, 1 with a bad address (`t_str_latency`, Verilator, 2027-01-01). The spec bound is 32. A dropped command writes nothing, and the accumulators never change.
+
+Design decisions to be able to defend:
+
+- **The multiplier keeps only the low 32 bits.** They are the same for signed and unsigned operands, so no sign handling is needed; `find_ms` guarantees that real data do not overflow, and the mod 2^32 rule makes RTL, `npu_ref` and firmware agree on every other input as well.
+- **Port B is never read and written in the same cycle**, because the engine runs one command at a time (A-MAC-6). That is also why a `LOAD_INPUT` queued behind a `STORE_RESULT` always sees the new quad.
+- **`err_param` is set in PARAM, not in CHECK**, because `S` is known only after the block has been read.
+- **The PPU runs on `clk_mac`.** All its cycles are non-IDLE cycles, so the clock enable of §4 already covers them.
+
+Choices the spec left open:
+
+| Behaviour the spec does not define | What the RTL does | Alternative |
+|---|---|---|
+| Both DTCM ports write the same word in one cycle (software must not do it) | port B wins, in every simulator | undefined; needed if FPGA block RAM inference does not accept one process with two writes (not checked, no synthesis in Senior Project 2) |
+| Reserved words 24 and 28 of the block | ignored | an error if they are not 0 |
+| `cmd_op` 5, 6, 7 | `err_illegal`, like 3 | ignore them |
+| Parameter block and destination overlap | defined: all parameters are read before the write | an error |
+
+Checks: `tb/directed/ppu_tb.sv` (PPU alone), the `t_str_*` tests of `tb/directed/mac_engine_tb.sv`, the port-B write part of `tb/directed/dtcm_dp_tb.sv`, and A-MAC-3, 5, 6 in `tb/sva`. `mac_env` does not issue `STORE_RESULT`; it only checks that port B is never written. The core cannot issue the command yet: `npu_top` zero-extends its 2-bit `cmd_op` until plan 2027-01-01, Task 5.

@@ -5,12 +5,19 @@
 // bank w[1:0] at row w[13:2]. A 128-bit "quad" is the four words of one row, one from each bank.
 //
 //   port A  core LSU      32-bit read/write, byte enables, 1-cycle read latency
-//   port B  MAC engine    128-bit read-only (spec 7.1), 1-cycle read latency:
+//   port B  MAC engine    128-bit read (b_req) or write (b_we, STORE_RESULT; spec 2026-12-23, 8.4),
+//                         1-cycle read latency:
 //                         b_rdata = {bank3[b_addr], bank2[b_addr], bank1[b_addr], bank0[b_addr]}
-//                         (bank 0 in bits [31:0]), valid the cycle after b_req
+//                         (bank 0 in bits [31:0]), valid the cycle after b_req. A write stores all
+//                         16 bytes in the same layout at the end of the b_we cycle and leaves b_rdata
+//                         alone. The engine runs one command at a time, so b_req and b_we are never 1
+//                         together (checked in tb/sva).
 //
 // Read-before-write: a read and a write to the same word in the same cycle return the OLD word,
 // on either port. Software never relies on it (WAR rule, spec 6.3 rule 5, assertion A-SOC-1).
+// If both ports write one word in the same cycle, port B wins, so that every simulator gives the same
+// result. That is also only a defined outcome, not a feature: software must not touch the destination
+// quad while a STORE_RESULT is queued (spec 2026-12-23, 8.3).
 // The read data registers hold their value while re / b_req is low.
 //
 // Backdoor load (decision D7): +DTCM=<file> reads one 32-bit hex word per line, word 0 first,
@@ -28,10 +35,12 @@ module dtcm_dp
     input  logic [31:0]                a_wdata,
     output logic [31:0]                a_rdata,
 
-    // port B: engine, read-only (spec 7.1)
+    // port B: engine (spec 7.1; write added by spec 2026-12-23, 8.4)
     input  logic                       b_req,
     input  logic [QUAD_ADDR_W-1:0]     b_addr,    // quad index within the DTCM
-    output logic [PORT_B_W-1:0]        b_rdata
+    output logic [PORT_B_W-1:0]        b_rdata,
+    input  logic                       b_we,      // write the whole quad b_wdata at b_addr
+    input  logic [PORT_B_W-1:0]        b_wdata
 );
     localparam int unsigned WORDS = DTCM_BYTES / 4;     // 32768
     localparam int unsigned BANKS = 4;
@@ -65,8 +74,9 @@ module dtcm_dp
         end
     end
 
-    // ---- port A write (plain `always`: the banks are also written by the initial block above,
-    //      which IEEE 1800 section 9.2.2.4 does not allow for an always_ff variable) ------------
+    // ---- writes: one process for both ports, so their order is defined (plain `always`: the banks
+    //      are also written by the initial block above, which IEEE 1800 section 9.2.2.4 does not
+    //      allow for an always_ff variable) -----------------------------------------------------
     always @(posedge clk) begin
         for (int b = 0; b < 4; b++) begin
             if (a_we[b]) begin
@@ -77,6 +87,12 @@ module dtcm_dp
                     default: bank3[a_row][8*b +: 8] <= a_wdata[8*b +: 8];
                 endcase
             end
+        end
+        if (b_we) begin                               // after port A: port B wins on the same word
+            bank0[b_addr] <= b_wdata[31:0];
+            bank1[b_addr] <= b_wdata[63:32];
+            bank2[b_addr] <= b_wdata[95:64];
+            bank3[b_addr] <= b_wdata[127:96];
         end
     end
 
