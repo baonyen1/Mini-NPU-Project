@@ -5,7 +5,7 @@
 // Checks, all sampled at the rising edge of clk (the values the flops see):
 //   R1  reset release: the core's reset input and the engine's rst_n (taken from the port
 //       connections of u_core and u_mac_engine, not from npu_top's own helper nets) are always
-//       opposite, and the engine's rst_n is released exactly once, so both leave reset on the same
+//       opposite, and the engine's rst_n is released exactly once per intended reset, so both leave reset on the same
 //       clock edge (spec 8, D18). R1 is the reset check that carries the evidence.
 //   R2  no cmd_valid, rd_req or csr_we while the engine's rst_n is low OR the core is in reset.
 //       R2 is a backstop only: with R1 holding, "core in reset" and "engine in reset" are the same
@@ -46,6 +46,7 @@ module npu_top_chk (
     int unsigned edges           = 0;
     int unsigned errors          = 0;
     int unsigned rel_edges       = 0;    // edges at which the engine's rst_n rises
+    int unsigned exp_releases    = 1;    // how many a run must have; npu_net_tb sets 2 when it resets between networks
     int unsigned rst_low_edges   = 0;
     int unsigned r2_edges        = 0;    // edges at which R2 was evaluated (core or engine in reset)
     int unsigned pushes          = 0;    // accepted commands
@@ -129,8 +130,8 @@ module npu_top_chk (
             done = 1'b1;
             if (expect_stall && stall_cycles == 0)
                 err("S1 +EXPECT_STALL but the core never stalled on cmd_ready");
-            if (rel_edges != 1)
-                err($sformatf("R1 engine rst_n released %0d times (expected exactly 1)", rel_edges));
+            if (rel_edges != exp_releases)
+                err($sformatf("R1 engine rst_n released %0d times (expected exactly %0d)", rel_edges, exp_releases));
             $display("npu_top_chk: summary edges=%0d rst_low_edges=%0d release_edges=%0d r2_edges=%0d pushes=%0d stall_cycles=%0d max_stall_run=%0d rd_stall_cycles=%0d expect_stall=%0b errors=%0d",
                      edges, rst_low_edges, rel_edges, r2_edges, pushes, stall_cycles, max_stall,
                      rd_stall_cycles, expect_stall, errors);

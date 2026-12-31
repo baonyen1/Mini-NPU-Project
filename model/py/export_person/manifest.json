@@ -1,0 +1,90 @@
+{
+  "task": "khung cat san: 1 = nguoi, 0 = khong phai nguoi",
+  "data": "COCO 2017",
+  "input": [
+    64,
+    64
+  ],
+  "input_order": "8x8 patch, thu tu Z",
+  "layers": [
+    {
+      "P": 64,
+      "K": 64,
+      "out": 24,
+      "M": 3087,
+      "S": 21,
+      "bound": 466148,
+      "s_w": 0.0071959969568984655,
+      "s_x": 0.007874015748031496,
+      "s_y": 0.038496063338105
+    },
+    {
+      "P": 16,
+      "K": 96,
+      "out": 48,
+      "M": 4268,
+      "S": 19,
+      "bound": 382799,
+      "s_w": 0.0060338546515747845,
+      "s_x": 0.038496063338105,
+      "s_y": 0.02853239907147914
+    },
+    {
+      "P": 4,
+      "K": 192,
+      "out": 96,
+      "M": 1534,
+      "S": 18,
+      "bound": 733222,
+      "s_w": 0.0032163854150712725,
+      "s_x": 0.02853239907147914,
+      "s_y": 0.01568417652862854
+    },
+    {
+      "P": 1,
+      "K": 384,
+      "out": 16,
+      "M": 1100,
+      "S": 19,
+      "bound": 1731026,
+      "s_w": 0.0030822851953577145,
+      "s_x": 0.01568417652862854,
+      "s_y": 0.02303662056324373
+    },
+    {
+      "P": 1,
+      "K": 16,
+      "out": 4,
+      "M": null,
+      "S": null,
+      "bound": 210019,
+      "s_w": 0.003082285195357715,
+      "s_x": 0.02303662056324373,
+      "s_y": null
+    }
+  ],
+  "real_outputs": 2,
+  "seed": 0,
+  "torch_version": "2.16.0+cpu",
+  "numpy_version": "2.5.3",
+  "test_size": 4780,
+  "float_accuracy": 0.8002,
+  "int8_accuracy": 0.7985,
+  "recall_person": 0.8033,
+  "recall_not_person": 0.7937,
+  "sha256": {
+    "l1_bias.mem": "8cb31645294c4b57b2e7cb0b5fa7e8824bb7137882536885af6f984c891a29b1",
+    "l1_weight.mem": "402f0d4286d0451c827d63add60867306da55f986762e2db7cdb270793de2629",
+    "l2_bias.mem": "39419373375aa55768a87a75c0a7bba84ccad16351f81f0668370ae7a539eae0",
+    "l2_weight.mem": "c4cbb7e58d8c00d989d64dc4bde651be071509cfecd6b6f22b9e4b5c7c144fe2",
+    "l3_bias.mem": "8122620274ee55e6b835083c869fefb4ea18740076d46fee5389058ac901b7f9",
+    "l3_weight.mem": "70d17ab6e6f97d2c1906d16bff3dfd4b45eec10b2e3d8e540bcf80b9686c62e4",
+    "l4_bias.mem": "860cf1fe72df0d4d4a15ed5d21338c68a065ec736b835a1202c515d7e5a5e864",
+    "l4_weight.mem": "861b5d5e5401289db6f2cc84a55234fc1879c27709540532d39be5c521527def",
+    "l5_bias.mem": "20f7cd504d66b97f68ba9adf49b027cc0bdef8038f86eb1b6f3809ceca3284f8",
+    "l5_weight.mem": "947f391d65fd6fa85ec79a2162ceecfbb22a97eebfc5e42e47256b7ae98b36a4",
+    "requant.json": "22b3e0d05ad7d49b6d6a361a9741c2f12aa2c987f4b8593ea39bfbe24dbf15f6",
+    "testvec_expected.npz": "32f829fa6ade74e0cda3d629210c59b857d4f3518bac0c6af98e5c2d2e865725",
+    "testvec_input.mem": "fe70d1bf1cf68e4f8efe431e4a41e3c2b0b80becfb0fd1e290e5662e9e1d00f1"
+  }
+}

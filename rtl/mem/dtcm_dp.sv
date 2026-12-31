@@ -121,4 +121,15 @@ module dtcm_dp
             default: return bank3[word_idx[WORD_ADDR_W-1:2]];
         endcase
     endfunction
+
+    // ---- simulation backdoor write, the counterpart of peek. Call it away from a rising edge and only
+    //      while neither port uses the word (npu_net_tb: at a falling edge, while the firmware polls). ----
+    function automatic void poke(input logic [WORD_ADDR_W-1:0] word_idx, input logic [31:0] data);
+        case (word_idx[1:0])
+            2'd0:    bank0[word_idx[WORD_ADDR_W-1:2]] = data;
+            2'd1:    bank1[word_idx[WORD_ADDR_W-1:2]] = data;
+            2'd2:    bank2[word_idx[WORD_ADDR_W-1:2]] = data;
+            default: bank3[word_idx[WORD_ADDR_W-1:2]] = data;
+        endcase
+    endfunction
 endmodule
