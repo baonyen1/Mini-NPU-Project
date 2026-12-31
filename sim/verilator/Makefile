@@ -3,6 +3,7 @@
 #   make test_dtcm_dp     build tb/directed/dtcm_dp_tb.sv and run it twice:
 #                         once with an empty memory, once with the +DTCM backdoor fixture
 #   make test_cmd_fifo    build tb/directed/cmd_fifo_tb.sv (Task 11 stage 1) and run it at DEPTH 8 and 5
+#   make test_ppu         build tb/directed/ppu_tb.sv (rtl/npu/ppu.sv alone against npu_ref) and run it
 #   make test_mac_engine  build tb/directed/mac_engine_tb.sv with the npu_ref DPI model and run all tests (D0)
 #   make test_mac_engine_d1  the same suite against D1 (-GGATING_EN=1), built in build/mac_tb_d1
 #                         (each takes about 10 minutes with -j6, 12 cores and 6 GB free, measured 2026-11-10:
@@ -16,16 +17,19 @@ TB        := $(ROOT)/tb/directed/dtcm_dp_tb.sv
 FIXTURE   := $(ROOT)/tb/directed/dtcm_init.hex
 FIFO      := $(ROOT)/rtl/npu/cmd_fifo.sv
 FIFO_TB   := $(ROOT)/tb/directed/cmd_fifo_tb.sv
-ENGINE    := $(ROOT)/rtl/prim/npu_clk_gate.sv $(FIFO) $(ROOT)/rtl/npu/pe_array.sv $(ROOT)/rtl/npu/mac_engine.sv
+ENGINE    := $(ROOT)/rtl/prim/npu_clk_gate.sv $(FIFO) $(ROOT)/rtl/npu/pe_array.sv $(ROOT)/rtl/npu/ppu.sv $(ROOT)/rtl/npu/mac_engine.sv
 MAC_TB    := $(ROOT)/tb/uvm/common/npu_dpi_pkg.sv $(ROOT)/tb/directed/dtcm_model.sv $(ROOT)/tb/directed/mac_engine_tb.sv
+PPU       := $(ROOT)/rtl/npu/ppu.sv
+PPU_TB    := $(ROOT)/tb/uvm/common/npu_dpi_pkg.sv $(ROOT)/tb/directed/ppu_tb.sv
 NPU_REF   := $(ROOT)/model/c/npu_ref.c
 BUILD     := build
 
-.PHONY: lint test_dtcm_dp test_cmd_fifo test_mac_engine test_mac_engine_d1 clean
+.PHONY: lint test_dtcm_dp test_cmd_fifo test_ppu test_mac_engine test_mac_engine_d1 clean
 
 lint:
 	$(VERILATOR) --lint-only -Wall --top-module dtcm_dp $(PKG) $(DTCM)
 	$(VERILATOR) --lint-only -Wall --top-module cmd_fifo $(PKG) $(FIFO)
+	$(VERILATOR) --lint-only -Wall --top-module ppu $(PKG) $(PPU)
 	$(VERILATOR) --lint-only -Wall --top-module mac_engine $(PKG) $(ENGINE)
 	$(VERILATOR) --lint-only -Wall --top-module mac_engine -GGATING_EN="1'b1" $(PKG) $(ENGINE)
 
@@ -49,6 +53,14 @@ $(BUILD)/fifo_tb/Vcmd_fifo_tb: $(PKG) $(FIFO) $(FIFO_TB)
 $(BUILD)/fifo_tb5/Vcmd_fifo_tb: $(PKG) $(FIFO) $(FIFO_TB)
 	mkdir -p $(BUILD)
 	$(VERILATOR) --binary --timing -Wall -GDEPTH=5 --top-module cmd_fifo_tb --Mdir $(BUILD)/fifo_tb5 $(PKG) $(FIFO) $(FIFO_TB)
+
+test_ppu: $(BUILD)/ppu_tb/Vppu_tb
+	./$(BUILD)/ppu_tb/Vppu_tb
+
+$(BUILD)/ppu_tb/Vppu_tb: $(PKG) $(PPU) $(PPU_TB) $(BUILD)/npu_ref_c.o
+	mkdir -p $(BUILD)
+	$(VERILATOR) --binary --timing -Wall --top-module ppu_tb --Mdir $(BUILD)/ppu_tb \
+	    $(PKG) $(PPU) $(PPU_TB) $(abspath $(BUILD)/npu_ref_c.o)
 
 test_mac_engine: $(BUILD)/mac_tb/Vmac_engine_tb
 	./$(BUILD)/mac_tb/Vmac_engine_tb

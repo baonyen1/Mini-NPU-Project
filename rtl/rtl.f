@@ -14,6 +14,7 @@ rtl/mem/dtcm_dp.sv
 // MAC engine
 rtl/npu/cmd_fifo.sv
 rtl/npu/pe_array.sv
+rtl/npu/ppu.sv
 rtl/npu/mac_engine.sv
 // scalar core (Track A, Verilog-2001)
 rtl/core/RISC_V_Top.v
