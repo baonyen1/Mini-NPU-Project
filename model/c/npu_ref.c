@@ -9,7 +9,7 @@ static uint32_t dtcm[NPU_DTCM_WORDS];       /* the model's own DTCM image       
 static uint32_t wbuf[NPU_KMAX / 4][4];      /* 256 quads; wbuf[s][i] = word i of quad s */
 static uint32_t ibuf[NPU_KMAX / 4][4];
 static uint32_t acc[4][4];                  /* uint32_t: wrap mod 2^32 is defined in C */
-static uint32_t err_bits;                   /* only bits 8..11 of npu_status         */
+static uint32_t err_bits;                   /* only bits 8..12 of npu_status         */
 static uint32_t busy_cyc;                   /* CSR 0x7C1, a plain stored value       */
 
 /* ---- internal helpers ------------------------------------------------- */
@@ -55,6 +55,57 @@ static void run_mac(uint32_t k, uint32_t clr)
             }
         }
     }
+}
+
+/* 1 if [addr, addr + bytes) lies inside the DTCM; 64-bit, so addr + bytes cannot wrap. */
+static int in_dtcm(uint32_t addr, uint32_t bytes)
+{
+    uint64_t end   = (uint64_t)addr + (uint64_t)bytes;
+    uint64_t limit = (uint64_t)NPU_DTCM_BASE + (uint64_t)NPU_DTCM_BYTES;
+    return addr >= NPU_DTCM_BASE && end <= limit;
+}
+
+/* Bias, requantization and ReLU of one accumulator (spec 2026-12-23, 8.3). Every step is mod 2^32;
+ * only the last shift is signed. s is 1..31. */
+static uint32_t ppu(uint32_t acc_ij, uint32_t bias, uint32_t m, uint32_t s)
+{
+    uint32_t p = (acc_ij + bias) * m + (1u << (s - 1u));
+
+    if ((p & 0x80000000u) != 0u) {
+        return 0u;                          /* negative: ReLU gives 0, no signed shift needed */
+    }
+    p >>= s;
+    return (p > 127u) ? 127u : p;
+}
+
+/* STORE_RESULT: 16 accumulators -> one int8 quad in the DTCM, byte 4j + i = neuron i of image j.
+ * The parameters are all read before the quad is written. The accumulators do not change. */
+static void store_result(uint32_t dst, uint32_t param)
+{
+    if ((dst & 0xFu) != 0u || (param & 0xFu) != 0u) {
+        err_bits |= NPU_ST_ERR_ALIGN;
+        return;
+    }
+    if (!in_dtcm(dst, 16u) || !in_dtcm(param, NPU_PARAM_BYTES)) {
+        err_bits |= NPU_ST_ERR_ADDR;
+        return;
+    }
+
+    const uint32_t *blk = &dtcm[(param - NPU_DTCM_BASE) / 4u];
+    uint32_t m = blk[4], s = blk[5];
+    if (s < 1u || s > 31u) {
+        err_bits |= NPU_ST_ERR_PARAM;
+        return;
+    }
+
+    uint32_t quad[4];
+    for (uint32_t j = 0; j < 4u; j++) {
+        quad[j] = 0u;
+        for (uint32_t i = 0; i < 4u; i++) {
+            quad[j] |= ppu(acc[i][j], blk[i], m, s) << (8u * i);
+        }
+    }
+    memcpy(&dtcm[(dst - NPU_DTCM_BASE) / 4u], quad, sizeof quad);
 }
 
 /* ---- public API ------------------------------------------------------- */
@@ -106,6 +157,12 @@ uint32_t npu_ref_read(uint32_t idx)
 
 void npu_ref_cmd(uint32_t op, uint32_t addr, uint32_t k, uint32_t clr)
 {
+    /* STORE_RESULT has its own checks: k is an address here, so no K rule applies to it. */
+    if (op == NPU_OP_STR) {
+        store_result(addr, k);
+        return;
+    }
+
     /* 1. Illegal op. */
     if (op != NPU_OP_LDW && op != NPU_OP_LDI && op != NPU_OP_MAC) {
         err_bits |= NPU_ST_ERR_ILLEGAL;
@@ -129,10 +186,7 @@ void npu_ref_cmd(uint32_t op, uint32_t addr, uint32_t k, uint32_t clr)
             err_bits |= NPU_ST_ERR_ALIGN;
             return;
         }
-        uint64_t start = (uint64_t)addr;
-        uint64_t end   = start + 4ull * (uint64_t)k;
-        uint64_t limit = (uint64_t)NPU_DTCM_BASE + (uint64_t)NPU_DTCM_BYTES;
-        if (start < (uint64_t)NPU_DTCM_BASE || end > limit) {
+        if (!in_dtcm(addr, 4u * k)) {                   /* k <= KMAX here: 4k cannot wrap */
             err_bits |= NPU_ST_ERR_ADDR;
             return;
         }
@@ -151,7 +205,7 @@ void npu_ref_cmd(uint32_t op, uint32_t addr, uint32_t k, uint32_t clr)
 void npu_ref_csr_write(uint32_t addr, uint32_t data)
 {
     if (addr == NPU_CSR_STATUS) {
-        err_bits &= ~(data & NPU_ERR_MASK);     /* W1C on bits 8..11 only; RO bits untouched */
+        err_bits &= ~(data & NPU_ERR_MASK);     /* W1C on bits 8..12 only; RO bits untouched */
     } else if (addr == NPU_CSR_BUSY_CYC) {
         busy_cyc = data;                        /* plain stored value (spec 6.4) */
     }

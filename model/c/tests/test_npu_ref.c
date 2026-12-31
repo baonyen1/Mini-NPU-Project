@@ -314,7 +314,8 @@ static void test_w1c(void)
     npu_ref_cmd(NPU_OP_LDW, (DTCM_END - 0x10u), 8, 0);       /* err_addr */
     npu_ref_cmd(NPU_OP_ILLEGAL, W0, 4, 0);            /* err_illegal */
     npu_ref_cmd(NPU_OP_LDI, (NPU_DTCM_BASE + 0x4u), 4, 0);       /* err_align */
-    CHECK_EQ(errs(), NPU_ERR_MASK);                        /* sticky: all four are set */
+    npu_ref_cmd(NPU_OP_STR, W0, W0, 0);               /* err_param: the block is all 0, so S = 0 */
+    CHECK_EQ(errs(), NPU_ERR_MASK);                        /* sticky: all five are set */
 
     npu_ref_csr_write(NPU_CSR_STATUS, 0);             /* writing 0 clears nothing */
     CHECK_EQ(errs(), NPU_ERR_MASK);
@@ -322,14 +323,14 @@ static void test_w1c(void)
     CHECK_EQ(npu_ref_status(), NPU_ERR_MASK | NPU_ST_FIFO_EMPTY);
     npu_ref_csr_write(NPU_CSR_STATUS, NPU_ST_ERR_K);  /* clears only err_k */
     CHECK_EQ(errs(), NPU_ERR_MASK & ~NPU_ST_ERR_K);
-    npu_ref_csr_write(NPU_CSR_STATUS, 0xF00);         /* clears the rest */
+    npu_ref_csr_write(NPU_CSR_STATUS, 0x1F00);        /* clears the rest */
     CHECK_EQ(errs(), 0);
     CHECK_EQ(npu_ref_status(), NPU_ST_FIFO_EMPTY);
 }
 
 /* ILLEGAL is decided from `op` alone: whatever K, address or clr come with it,
- * the only effect is err_illegal and nothing else changes. Ops above 3 cannot
- * occur on the 2-bit cmd_op port, but the model must not misread them. */
+ * the only effect is err_illegal and nothing else changes. Ops above STORE_RESULT (4)
+ * do not exist: the model must treat them as ILLEGAL, not misread them. */
 static void test_illegal_wins_over_other_checks(void)
 {
     static const uint32_t ks[]    = { 0, 4, 6, 1028 };
@@ -339,7 +340,8 @@ static void test_illegal_wins_over_other_checks(void)
             expect_dropped(NPU_OP_ILLEGAL, addrs[a], ks[n], 0, NPU_ST_ERR_ILLEGAL);
             expect_dropped(NPU_OP_ILLEGAL, addrs[a], ks[n], 1, NPU_ST_ERR_ILLEGAL);
         }
-    expect_dropped(4u,          W0, 4, 0, NPU_ST_ERR_ILLEGAL);
+    for (uint32_t op = 5; op < 8; op++)              /* the other values of the 3-bit cmd_op */
+        expect_dropped(op, W0, NPU_DTCM_BASE + 0x100u, 0, NPU_ST_ERR_ILLEGAL);
     expect_dropped(0xFFFFFFFFu, W0, 0, 1, NPU_ST_ERR_ILLEGAL);
 }
 
@@ -451,6 +453,211 @@ static void test_mem_read(void)
     CHECK_EQ(npu_ref_mem_read(NPU_DTCM_WORDS - 1u), 0);
 }
 
+/* ---- STORE_RESULT (spec 2026-12-23, 8.3) ------------------------------ */
+
+/* The spec formula written with 64-bit integers and a floor division, on purpose not the way
+ * npu_ref.c computes it (uint32_t wrap and an arithmetic shift). */
+static uint8_t oracle(uint32_t acc, uint32_t bias, uint32_t m, uint32_t s)
+{
+    const uint64_t MOD = 1ull << 32;
+    uint64_t a = ((uint64_t)acc + bias) % MOD;
+    uint64_t p = ((a * m) % MOD + (1ull << (s - 1))) % MOD;
+    int64_t  v = (p >= MOD / 2) ? (int64_t)p - (int64_t)MOD : (int64_t)p;
+    int64_t  d = (int64_t)1 << s;
+    int64_t  q = (v >= 0) ? v / d : -((-v + d - 1) / d);        /* floor */
+    return (uint8_t)(q < 0 ? 0 : q > 127 ? 127 : q);
+}
+
+#define DST0 (NPU_DTCM_BASE + 0x200u)
+#define PAR0 (NPU_DTCM_BASE + 0x100u)
+
+static void put_param(uint32_t addr, const uint32_t bias[4], uint32_t m, uint32_t s)
+{
+    for (uint32_t i = 0; i < 4; i++) put_word(addr + 4 * i, bias[i]);
+    put_word(addr + 16, m);
+    put_word(addr + 20, s);
+    put_word(addr + 24, 0);
+    put_word(addr + 28, 0);
+}
+
+static uint8_t get_byte(uint32_t byte_addr)
+{
+    return (uint8_t)(npu_ref_mem_read(widx(byte_addr & ~3u)) >> (8 * (byte_addr & 3u)));
+}
+
+/* Byte 4j + i of the destination quad holds neuron i of image j: the hand case has 16 different
+ * accumulators and 4 different biases, so swapping i and j changes the result. */
+static void test_str_layout(void)
+{
+    static const uint32_t bias[4] = { 10, 20, 30, 40 };
+    static const uint8_t want[16] = {                 /* (acc + bias + 1) >> 1, clamped, by hand */
+        10,  5,  79,   0,                             /* image 0: acc   10,  -10,    127,  -128 */
+         6, 10,  79,  20,                             /* image 1: acc    1,   -1,    127,     0 */
+         0, 127,  0, 127,                             /* image 2: acc -1280, 1280, -16256, 16384 */
+         3, 12, 127, 127,                             /* image 3: acc   -4,    4,    254,   256 */
+    };
+    hand_setup();
+    hand_run();
+    put_param(PAR0, bias, 1, 1);
+    fill(DST0 - 16, 12, 0xA5A5A5A5u);                 /* guard quads on both sides */
+    npu_ref_cmd(NPU_OP_STR, DST0, PAR0, 0);
+    CHECK_EQ(errs(), 0);
+    for (uint32_t j = 0; j < 4; j++)
+        for (uint32_t i = 0; i < 4; i++) {
+            CHECK_EQ(get_byte(DST0 + 4 * j + i), want[4 * j + i]);
+            CHECK_EQ(want[4 * j + i], oracle((uint32_t)HAND[4 * i + j], bias[i], 1, 1));
+        }
+    for (uint32_t n = 0; n < 4; n++) {
+        CHECK_EQ(npu_ref_mem_read(widx(DST0 - 16) + n), 0xA5A5A5A5u);
+        CHECK_EQ(npu_ref_mem_read(widx(DST0 + 16) + n), 0xA5A5A5A5u);
+    }
+}
+
+/* Runs one STORE_RESULT with all accumulators 0, so a = bias[i]: any 32-bit value can be tried. */
+static void str_on_values(const uint32_t a[4], uint32_t m, uint32_t s)
+{
+    npu_ref_reset();
+    put_param(PAR0, a, m, s);
+    npu_ref_cmd(NPU_OP_STR, DST0, PAR0, 0);
+    CHECK_EQ(errs(), 0);
+}
+
+static void test_str_mnist_values(void)
+{
+    const uint32_t a[4] = { 100000u, (uint32_t)-50000, 200000u, 0u };
+    static const uint8_t want[4] = { 73, 0, 127, 0 };
+    str_on_values(a, 768, 20);
+    for (uint32_t j = 0; j < 4; j++)
+        for (uint32_t i = 0; i < 4; i++) CHECK_EQ(get_byte(DST0 + 4 * j + i), want[i]);
+}
+
+/* Every step wraps mod 2^32: acc + bias, the product, and the rounding add. */
+static void test_str_wrap(void)
+{
+    static const uint32_t bias[4] = { 0xFFFFFFF6u, 0x7FFFFFFFu, 0x80000000u, 0xFFFFFFFFu };
+    hand_setup();                                     /* acc + bias crosses 2^32 and 2^31 */
+    hand_run();
+    put_param(PAR0, bias, 3, 2);
+    npu_ref_cmd(NPU_OP_STR, DST0, PAR0, 0);
+    for (uint32_t j = 0; j < 4; j++)
+        for (uint32_t i = 0; i < 4; i++)
+            CHECK_EQ(get_byte(DST0 + 4 * j + i), oracle((uint32_t)HAND[4 * i + j], bias[i], 3, 2));
+
+    /* by hand: 0x40000000 * 4 = 2^32 -> 0;  0x20000000 * 4 = 2^31 -> negative -> 0;
+     *          0x40000001 * 4 = 4 (mod 2^32) -> (4 + 2) >> 2 = 1;  5 * 4 = 20 -> 5 */
+    const uint32_t a[4] = { 0x40000000u, 0x20000000u, 0x40000001u, 5u };
+    static const uint8_t want[4] = { 0, 0, 1, 5 };
+    str_on_values(a, 4, 2);
+    for (uint32_t i = 0; i < 4; i++) CHECK_EQ(get_byte(DST0 + i), want[i]);
+    /* rounding add wraps: 0x7FFFFFFF + 2^30 is negative -> 0, not 1 */
+    const uint32_t r[4] = { 0x7FFFFFFFu, 0x3FFFFFFFu, 0x40000000u, 0xFFFFFFFFu };
+    static const uint8_t wr[4] = { 0, 0, 0, 0 };
+    str_on_values(r, 1, 31);
+    for (uint32_t i = 0; i < 4; i++) CHECK_EQ(get_byte(DST0 + i), wr[i]);
+}
+
+static void test_str_random(void)
+{
+    uint32_t x = 2463534242u;
+    for (int n = 0; n < 20000; n++) {
+        uint32_t a[4], m, s;
+        for (int i = 0; i < 4; i++) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; a[i] = x >> (x % 24u); if (x & 0x100u) a[i] = 0u - a[i]; }
+        x ^= x << 13; x ^= x >> 17; x ^= x << 5; m = x >> (x % 28u);
+        s = 1u + (uint32_t)n % 31u;
+        npu_ref_mem_write(widx(DST0), 0xEEEEEEEEu);
+        put_param(PAR0, a, m, s);
+        npu_ref_cmd(NPU_OP_STR, DST0, PAR0, 0);
+        for (uint32_t i = 0; i < 4; i++) CHECK_EQ(get_byte(DST0 + i), oracle(npu_ref_read(4 * i), a[i], m, s));
+    }
+    CHECK_EQ(errs(), 0);
+}
+
+/* A STORE_RESULT that must be dropped: exactly one error bit and not one DTCM word changed. */
+static void str_dropped(uint32_t dst, uint32_t par, uint32_t s, uint32_t want_err)
+{
+    static const uint32_t bias[4] = { 10, 20, 30, 40 };
+    uint32_t before = 0, after = 0;
+    hand_setup();
+    hand_run();
+    for (uint32_t w = 0; w < NPU_DTCM_WORDS; w++) npu_ref_mem_write(w, 0x5A000000u + w);
+    if (par >= NPU_DTCM_BASE && par <= DTCM_END - 32u && (par & 3u) == 0) put_param(par, bias, 1, s);
+    for (uint32_t w = 0; w < NPU_DTCM_WORDS; w++) before = before * 31u + npu_ref_mem_read(w);
+    npu_ref_cmd(NPU_OP_STR, dst, par, 1);
+    for (uint32_t w = 0; w < NPU_DTCM_WORDS; w++) after = after * 31u + npu_ref_mem_read(w);
+    CHECK_EQ(errs(), want_err);
+    CHECK_EQ(after, before);
+    check_hand_acc();
+}
+
+static void test_str_errors(void)
+{
+    str_dropped(DST0 + 4,  PAR0, 1, NPU_ST_ERR_ALIGN);
+    str_dropped(DST0 + 1,  PAR0, 1, NPU_ST_ERR_ALIGN);
+    str_dropped(DST0, PAR0 + 4,  1, NPU_ST_ERR_ALIGN);
+    str_dropped(DST0, PAR0 + 8,  1, NPU_ST_ERR_ALIGN);
+    str_dropped(DTCM_END, PAR0, 1, NPU_ST_ERR_ADDR);
+    str_dropped(NPU_DTCM_BASE - 16u, PAR0, 1, NPU_ST_ERR_ADDR);
+    str_dropped(0xFFFFFFF0u, PAR0, 1, NPU_ST_ERR_ADDR);            /* dst + 16 wraps to 0 */
+    str_dropped(DST0, DTCM_END - 16u, 1, NPU_ST_ERR_ADDR);         /* only half of the block is inside */
+    str_dropped(DST0, DTCM_END, 1, NPU_ST_ERR_ADDR);
+    str_dropped(DST0, NPU_DTCM_BASE - 16u, 1, NPU_ST_ERR_ADDR);
+    str_dropped(DST0, 0xFFFFFFE0u, 1, NPU_ST_ERR_ADDR);            /* par + 32 wraps to 0 */
+    str_dropped(DST0, 0u, 1, NPU_ST_ERR_ADDR);                     /* "K = 0" is an address here */
+    str_dropped(DST0, PAR0, 0, NPU_ST_ERR_PARAM);
+    str_dropped(DST0, PAR0, 32, NPU_ST_ERR_PARAM);
+    str_dropped(DST0, PAR0, 33, NPU_ST_ERR_PARAM);                 /* S[4:0] = 1: the whole word counts */
+    str_dropped(DST0, PAR0, 0x80000001u, NPU_ST_ERR_PARAM);
+    str_dropped(DST0, PAR0, 0xFFFFFFFFu, NPU_ST_ERR_PARAM);
+    /* order: align, then range, then S */
+    str_dropped(DTCM_END + 4u, PAR0, 0, NPU_ST_ERR_ALIGN);
+    str_dropped(DTCM_END, PAR0 + 4u, 0, NPU_ST_ERR_ALIGN);
+    str_dropped(DTCM_END, PAR0, 0, NPU_ST_ERR_ADDR);
+}
+
+/* Legal edges: last quad as destination, last 32 bytes as block, S = 1 and 31. */
+static void test_str_legal_edges(void)
+{
+    static const uint32_t a[4] = { 2, 4, 6, 8 };
+    npu_ref_reset();
+    put_param(DTCM_END - 32u, a, 1, 1);
+    npu_ref_cmd(NPU_OP_STR, NPU_DTCM_BASE, DTCM_END - 32u, 0);
+    CHECK_EQ(errs(), 0);
+    CHECK_EQ(npu_ref_mem_read(0), 0x04030201u);
+    npu_ref_cmd(NPU_OP_STR, DTCM_END - 16u, DTCM_END - 32u, 0);   /* overwrites M, S after reading them */
+    CHECK_EQ(errs(), 0);
+    CHECK_EQ(npu_ref_mem_read(NPU_DTCM_WORDS - 1u), 0x04030201u);
+}
+
+static void test_str_keeps_acc(void)
+{
+    static const uint32_t bias[4] = { 1, 2, 3, 4 };
+    hand_setup();
+    hand_run();
+    put_param(PAR0, bias, 5, 3);
+    npu_ref_cmd(NPU_OP_STR, DST0, PAR0, 1);           /* clr = 1 must be ignored */
+    expect_hand_state_kept();
+}
+
+/* The next layer reads the quad straight back through LOAD_INPUT (spec 6.2 layout). */
+static void test_str_then_ldi(void)
+{
+    static const uint32_t bias[4] = { 10, 20, 30, 40 };
+    hand_setup();
+    hand_run();
+    put_param(PAR0, bias, 1, 1);
+    put_word(W0 + 0, pack4(1, 0, 0, 0));              /* row i picks lane i */
+    put_word(W0 + 4, pack4(0, 1, 0, 0));
+    put_word(W0 + 8, pack4(0, 0, 1, 0));
+    put_word(W0 + 12, pack4(0, 0, 0, 1));
+    npu_ref_cmd(NPU_OP_STR, DST0, PAR0, 0);
+    npu_ref_cmd(NPU_OP_LDW, W0, 4, 0);
+    npu_ref_cmd(NPU_OP_LDI, DST0, 4, 0);
+    npu_ref_cmd(NPU_OP_MAC, 0, 4, 1);
+    for (uint32_t i = 0; i < 4; i++)
+        for (uint32_t j = 0; j < 4; j++)
+            CHECK_EQ(npu_ref_read(4 * i + j), oracle((uint32_t)HAND[4 * i + j], bias[i], 1, 1));
+}
+
 int main(void)
 {
     printf("npu_ref unit tests\n");
@@ -478,6 +685,14 @@ int main(void)
     RUN(test_csr_read);
     RUN(test_w1c);
     RUN(test_mem_read);
+    RUN(test_str_layout);
+    RUN(test_str_mnist_values);
+    RUN(test_str_wrap);
+    RUN(test_str_random);
+    RUN(test_str_errors);
+    RUN(test_str_legal_edges);
+    RUN(test_str_keeps_acc);
+    RUN(test_str_then_ldi);
     printf("npu_ref: all tests passed\n");
     return 0;
 }

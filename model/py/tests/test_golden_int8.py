@@ -265,3 +265,44 @@ def test_golden_tile_matches_npu_ref():
         for j in range(4):
             got = np.uint32(lib.npu_ref_read(4 * i + j)).astype(np.int32)
             assert int(got) == int(want[i][j]), (i, j)
+
+
+def test_store_result_matches_golden():
+    """STORE_RESULT of npu_ref (spec 2026-12-23, 8.3) against golden_int8.requant on 12,000 random
+    (a, M, S) inside the overflow bound of find_ms, including negative values and rounding ties.
+    The accumulators are 0 after reset, so a = acc + bias = bias[i]: four values per command."""
+    lib = build_npu_ref()
+    for fn, n in ((lib.npu_ref_mem_write, 2), (lib.npu_ref_cmd, 4), (lib.npu_ref_mem_read, 1)):
+        fn.argtypes = [ctypes.c_uint32] * n
+    lib.npu_ref_mem_read.restype = lib.npu_ref_status.restype = ctypes.c_uint32
+    lib.npu_ref_reset()
+
+    base, dst, par = 0x00040000, 0x00040000, 0x00040100
+    rng = np.random.default_rng(20270101)
+    n = ties = clipped = zeros = 0
+    while n < 12000:
+        S = int(rng.integers(1, 32))
+        M = int(rng.integers(1, 2 ** int(rng.integers(1, 21))))
+        bound = (g.INT32_MAX - 2 ** (S - 1)) // M
+        if bound < 1:
+            continue
+        # half of the values land near the int8 range, the others anywhere inside the bound
+        near = min(bound, max(1, (140 << S) // M))
+        a = np.concatenate([rng.integers(-near // 4 - 1, near + 1, 2), rng.integers(-bound, bound + 1, 2)])
+        a = np.clip(a, -bound, bound).astype(np.int32)
+        want = g.requant(a, M, S)
+        for i in range(4):
+            lib.npu_ref_mem_write((par - base) // 4 + i, int(a[i]) & 0xFFFFFFFF)
+        lib.npu_ref_mem_write((par - base) // 4 + 4, M)
+        lib.npu_ref_mem_write((par - base) // 4 + 5, S)
+        lib.npu_ref_cmd(4, dst, par, 0)                  # NPU_OP_STR
+        assert lib.npu_ref_status() & 0x1F00 == 0
+        for j in range(4):
+            word = lib.npu_ref_mem_read((dst - base) // 4 + j)
+            got = [(word >> (8 * i)) & 0xFF for i in range(4)]
+            assert got == [int(v) for v in want], (a.tolist(), M, S, j)
+        ties += sum((int(v) * M) % 2 ** S == 2 ** (S - 1) for v in a)
+        clipped += int((want == 127).sum())
+        zeros += int((want == 0).sum())
+        n += 4
+    assert ties > 100 and clipped > 500 and zeros > 500 and n - clipped - zeros > 2000

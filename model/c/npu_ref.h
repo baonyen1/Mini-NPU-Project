@@ -11,8 +11,11 @@
 #define NPU_DTCM_BYTES  131072u
 #define NPU_DTCM_WORDS  (NPU_DTCM_BYTES / 4u)   /* 32768 */
 
-/* Engine ops, mirror npu_pkg::npu_op_e (spec 7.1). */
-enum { NPU_OP_LDW = 0, NPU_OP_LDI = 1, NPU_OP_MAC = 2, NPU_OP_ILLEGAL = 3 };
+/* Engine ops, mirror npu_pkg::npu_op_e (spec 7.1; STORE_RESULT: spec 2026-12-23, 8.3). */
+enum { NPU_OP_LDW = 0, NPU_OP_LDI = 1, NPU_OP_MAC = 2, NPU_OP_ILLEGAL = 3, NPU_OP_STR = 4 };
+
+/* Parameter block of STORE_RESULT, one per tile: bias[0..3], M, S, two reserved words. */
+#define NPU_PARAM_BYTES 32u
 
 /* npu_status layout (spec 6.4). */
 #define NPU_ST_BUSY        (1u << 0)
@@ -22,7 +25,9 @@ enum { NPU_OP_LDW = 0, NPU_OP_LDI = 1, NPU_OP_MAC = 2, NPU_OP_ILLEGAL = 3 };
 #define NPU_ST_ERR_ADDR    (1u << 9)
 #define NPU_ST_ERR_ILLEGAL (1u << 10)
 #define NPU_ST_ERR_ALIGN   (1u << 11)
-#define NPU_ERR_MASK       (NPU_ST_ERR_K | NPU_ST_ERR_ADDR | NPU_ST_ERR_ILLEGAL | NPU_ST_ERR_ALIGN)
+#define NPU_ST_ERR_PARAM   (1u << 12)
+#define NPU_ERR_MASK       (NPU_ST_ERR_K | NPU_ST_ERR_ADDR | NPU_ST_ERR_ILLEGAL | NPU_ST_ERR_ALIGN | \
+                            NPU_ST_ERR_PARAM)
 
 #define NPU_CSR_STATUS     0x7C0u
 #define NPU_CSR_BUSY_CYC   0x7C1u
@@ -30,6 +35,7 @@ enum { NPU_OP_LDW = 0, NPU_OP_LDI = 1, NPU_OP_MAC = 2, NPU_OP_ILLEGAL = 3 };
 void     npu_ref_reset(void);
 void     npu_ref_mem_write(uint32_t word_idx, uint32_t data);  /* word_idx 0..32767 */
 uint32_t npu_ref_mem_read(uint32_t word_idx);                  /* word_idx 0..32767; Phase 2 Task 16 */
+/* NPU_OP_STR: addr = destination quad, k = address of the parameter block, clr ignored. */
 void     npu_ref_cmd(uint32_t op, uint32_t addr, uint32_t k, uint32_t clr);
 uint32_t npu_ref_read(uint32_t idx);                           /* uses idx & 0xF */
 uint32_t npu_ref_status(void);
