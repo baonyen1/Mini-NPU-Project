@@ -595,7 +595,7 @@ module mac_engine_tb #(
     end
 
     // A-MAC-3 (b_req only in LOAD and PARAM), A-MAC-6 (b_we only in STORE, never with b_req) and A-MAC-4 (buffers never written outside LOAD), white-box on
-    // mac_engine's state_q and buffer write strobe until Phase 2 binds the SVA. A buffer write outside
+    // mac_engine's state_q and buffer write strobe. tb/sva checks the same; this copy stays as a cross-check. A buffer write outside
     // LOAD is invisible in D0 but is lost in D1, where clk_mac is gated in IDLE (spec 8).
     localparam logic [2:0] FSM_LOAD = 3'd2, FSM_PARAM = 3'd4, FSM_STORE = 3'd6;   // mac_engine state_e
     always @(negedge clk) begin

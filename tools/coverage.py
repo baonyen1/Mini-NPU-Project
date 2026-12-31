@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Scoreboard and coverage of the whole project, without UVM. Linux or WSL, Verilator 5.020 or later.
 
-    python3 tools/coverage.py                     everything, about 10 minutes on 2 cores
+    python3 tools/coverage.py                     everything, about 16 minutes on 2 cores
     python3 tools/coverage.py --only engine,nets  some scopes: core, unit, engine, programs, nets
 
 Rebuilds the testbenches with line, branch and toggle coverage, runs them, and writes
@@ -47,6 +47,12 @@ VLT = '`verilator_config\n' + ''.join(f'coverage_off -file "{p}"\n' for p in (
     '*_sva.sv', '*npu_sva_pkg.sv', '*npu_dpi_pkg.sv'))
 
 
+def number(pattern, text):
+    """The first group as int; 0 if the run crashed before it printed the line."""
+    m = re.search(pattern, text)
+    return int(m[1]) if m else 0
+
+
 class Runner:
     def __init__(self, out):
         self.out, self.failed, self.score, self.fcov = out, [], [], collections.Counter()
@@ -78,6 +84,7 @@ class Runner:
         with open(os.path.join(d, 'sim.log'), errors='replace') as f:
             text = f.read()
         ok = 'RESULT: PASS' in text and 'SVA: FAIL' not in text and os.path.exists(os.path.join(d, 'coverage.dat'))
+        self.last_ok = ok
         if not ok:
             self.failed.append(f'{scope}/{name}')
         for m in re.finditer(r'^FCOV (\S+) (\d+)', text, re.M):
@@ -90,11 +97,11 @@ class Runner:
         e = self.build('dtcm', 'dtcm_dp_tb', [PKG, 'rtl/mem/dtcm_dp.sv', 'tb/directed/dtcm_dp_tb.sv'])
         for n, a in (('dtcm_empty', []), ('dtcm_fixture', [f'+DTCM={ROOT}/tb/directed/dtcm_init.hex'])):
             t = self.run('unit', n, e, a)
-            self.add('dtcm_dp_tb', n, 'values written by the test', int(re.search(r'dtcm_dp_tb: (\d+) checks', t)[1]), 'checks')
+            self.add('dtcm_dp_tb', n, 'values written by the test', number(r'dtcm_dp_tb: (\d+) checks', t), 'checks', 0 if self.last_ok else 'FAILED')
         for depth in (8, 5):
             e = self.build(f'fifo{depth}', 'cmd_fifo_tb', [f'-GDEPTH={depth}', PKG, 'rtl/npu/cmd_fifo.sv', 'tb/directed/cmd_fifo_tb.sv'])
             t = self.run('unit', f'fifo_depth{depth}', e, [])
-            self.add('cmd_fifo_tb', f'DEPTH {depth}', 'SystemVerilog queue', int(re.search(r'cmd_fifo_tb: (\d+) checks', t)[1]), 'checks')
+            self.add('cmd_fifo_tb', f'DEPTH {depth}', 'SystemVerilog queue', number(r'cmd_fifo_tb: (\d+) checks', t), 'checks', 0 if self.last_ok else 'FAILED')
         e = self.build('ppu', 'ppu_tb', [PKG, 'rtl/npu/ppu.sv', DPI, 'tb/directed/ppu_tb.sv', self.ref_o])
         t = self.run('unit', 'ppu', e, [])
         m = re.search(r'SCOREBOARD ppu_tb vectors=(\d+) bytes=(\d+) mismatches=(\d+)', t)
@@ -117,7 +124,7 @@ class Runner:
 
     def programs(self):
         e = self.build('programs', 'npu_top_tb', self.top_files('tb/directed/npu_top_tb.sv'), '-O1')
-        n = 0
+        n = bad = 0
         for f in sorted(glob.glob(os.path.join(ROOT, 'tb/directed/prog/t_*.itcm.hex'))):
             p = f[:-len('.itcm.hex')]
             args = [f'+ITCM={f}', f'+DTCM={p}.dtcm.hex']
@@ -125,7 +132,8 @@ class Runner:
                 args += open(p + '.plusargs').read().split()
             self.run('programs', os.path.basename(p), e, args)
             n += 1
-        self.add('npu_top_tb', 'tb/directed/prog', 'tables in the program (hand, gen_data.py)', n, 'self-checking programs')
+            bad += not self.last_ok
+        self.add('npu_top_tb', 'tb/directed/prog', 'tables in the program (hand, gen_data.py)', n, 'self-checking programs', bad)
 
     def nets(self):
         e = self.build('nets', 'npu_net_tb', self.top_files('tb/net/npu_net_tb.sv'), '-O2')
@@ -257,6 +265,7 @@ def main():
 
     md = ['# Scoreboard and coverage', '',
           'Commit ' + subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+          + (' with uncommitted changes' if subprocess.run(['git', 'diff', '--quiet', 'HEAD'], cwd=ROOT).returncode else '')
           + ', scopes: ' + ', '.join(todo), '', '## Scoreboard', '',
           '| Testbench | Stimulus | Golden | Compared | Unit | Mismatches |', '|---|---|---|---|---|---|']
     md += [f"| `{s['testbench']}` | {s['stimulus']} | {s['golden']} | {s['compared']:,} | {s['unit']} | {s['mismatches']} |" for s in r.score]
