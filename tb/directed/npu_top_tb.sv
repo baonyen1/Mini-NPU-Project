@@ -9,7 +9,7 @@
 //   0x0002_0004  SIM_PUTC  the low byte is printed
 // The run ends on SIM_CTRL PASS/FAIL or after +TIMEOUT_CYC cycles; a timeout is a FAIL (CLAUDE.md 5).
 // The last line is "RESULT: PASS" or "RESULT: FAIL". PASS needs SIM_CTRL PASS, zero errors from the
-// bound checker npu_top_chk (its summary is printed first) and, in D1, at least one clk edge at which
+// bound checker npu_top_chk (its summary is printed first), zero assertion failures (tb/sva) and, in D1, at least one clk edge at which
 // the engine's clk_mac was gated off. The "npu_top_tb: ... cycles=<n>" line gives the cycle count,
 // counted from the first rising edge after rst_n is released to the edge that samples the SIM_CTRL
 // store, so the D0 and D1 runs of one program can be compared for cycle identity (SC3).
@@ -61,6 +61,10 @@ module npu_top_tb #(
 `endif
     );
 
+    // assertions (tb/sva): A-MAC-1..6 in the engine, A-SOC-1/2 on npu_top
+    mac_engine_bind  u_mac_engine_bind ();
+    npu_top_sva_bind u_npu_top_sva_bind ();
+
     always #(T_CLK / 2) clk = ~clk;
 
     int unsigned timeout_cyc = 100000;
@@ -86,10 +90,15 @@ module npu_top_tb #(
         @(negedge clk);
         chk_errors = dut.u_chk.final_check();
         gated      = int'(cyc) - int'(mac_edges);
+        dut.u_soc_sva.summary();
         $display("npu_top_tb: GATING_EN=%0d %s, cycles=%0d", GATING_EN, why, cyc);
         $display("npu_top_tb: clk_mac rising edges=%0d of %0d clk edges, gated_off=%0d", mac_edges, cyc, gated);
         if (chk_errors != 0) begin
             $display("npu_top_tb: npu_top_chk reported %0d error(s)", chk_errors);
+            pass = 1'b0;
+        end
+        if (npu_sva_pkg::n_fail != 0) begin
+            $display("npu_top_tb: %0d assertion failure(s)", npu_sva_pkg::n_fail);
             pass = 1'b0;
         end
         if (GATING_EN && gated <= 0) begin

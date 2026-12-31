@@ -17,14 +17,15 @@ OUT=sim/questa/out
 PROG=tb/directed/prog
 mkdir -p "$OUT"; rm -rf "$OUT/work_npu_top"
 vlib "$OUT/work_npu_top" >/dev/null
-vlog -sv -work "$OUT/work_npu_top" -f rtl/rtl.f tb/directed/npu_top_tb.sv tb/directed/npu_top_chk.sv \
+vlog -sv -work "$OUT/work_npu_top" -f rtl/rtl.f \
+     tb/sva/npu_sva_pkg.sv tb/sva/mac_engine_sva.sv tb/sva/mac_engine_bind.sv tb/sva/npu_top_sva.sv tb/directed/npu_top_tb.sv tb/directed/npu_top_chk.sv \
      > "$OUT/npu_top_vlog.log" 2>&1 || { cat "$OUT/npu_top_vlog.log"; exit 1; }
 
 case "${GATING:-both}" in
     0) CONFIGS="0" ;; 1) CONFIGS="1" ;; both) CONFIGS="0 1" ;;
     *) echo "run_npu_top.sh: GATING must be 0, 1 or both"; exit 2 ;;
 esac
-if [ $# -ge 1 ]; then PROGS="$*"; else PROGS=$(cd "$PROG" && ls t_*.itcm.hex | sed 's/\.itcm\.hex$//'); fi
+if [ $# -ge 1 ]; then PROGS="$*"; else PROGS=$(cd "$PROG" && ls t_*.itcm.hex neg_*.itcm.hex | sed 's/\.itcm\.hex$//'); fi
 
 status=0
 for p in $PROGS; do
@@ -41,7 +42,14 @@ for p in $PROGS; do
         rc=$?
         echo "---- $p D$g"
         [ -f "$log" ] || { echo "run_npu_top.sh: vsim wrote no log"; status=1; continue; }
-        grep -E "^# (npu_top_tb:|npu_top_chk:|busy delta|PASS|FAIL|RESULT|\*\* (Error|Fatal))" "$log" | sed 's/^# //'
+        case "$p" in neg_*)                # assertion self-test: must FAIL, on A-SOC-1 only
+            if grep -q "^# RESULT: FAIL" "$log" && grep -q "^# SVA: FAIL A-SOC-1" "$log" &&
+               ! grep "^# SVA: FAIL" "$log" | grep -qv "A-SOC-1" && ! grep -q "^# npu_top_chk: ERROR" "$log"; then
+                echo "$p D$g: failed on A-SOC-1 as expected"
+            else echo "run_npu_top.sh: $p did not fail as expected, see $log"; status=1; fi
+            continue ;;
+        esac
+        grep -E "^# (npu_top_tb:|npu_top_chk:|busy delta|PASS|FAIL|RESULT|SVA: FAIL|\*\* (Error|Fatal))" "$log" | sed 's/^# //'
         [ "$rc" -eq 0 ] || { echo "run_npu_top.sh: vsim exit code $rc"; status=1; }
         if grep -qE "^# \*\* (Error|Fatal)" "$log"; then echo "run_npu_top.sh: ** Error/Fatal in $log"; status=1; fi
         grep -q "^# RESULT: PASS" "$log" || status=1
@@ -58,6 +66,7 @@ for p in $PROGS; do
         if grep -q "^# npu_top_chk: ERROR" "$log"; then status=1; fi
         cycles="$cycles $(sed -n 's/^# npu_top_tb: .*cycles=\([0-9]*\).*/\1/p' "$log" | tail -n 1)"
     done
+    case "$p" in neg_*) continue ;; esac
     if [ "$CONFIGS" = "0 1" ]; then
         set -- $cycles
         if [ "$#" -eq 2 ] && [ "$1" = "$2" ]; then

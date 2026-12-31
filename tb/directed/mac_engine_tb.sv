@@ -14,7 +14,8 @@
 // timing, X on an output, a hang). The run ends with one line per test, then "RESULT: PASS" or
 // "RESULT: FAIL" and a $fatal.
 //
-//   +TEST=<name>   run only that test (default: all, in the order of TESTS below)
+//   +SEEDS=<n>     number of seeds of t_rand_seeds (default 60); +SEED0=<n> the first one (default 1)
+//   +TEST=<name>   run only that test (default: all, in the order of list_tests)
 //   -GGATING_EN=1  run against D1 (clock gating on); the default 0 is D0. Every test must give the same
 //                  result in both; t_clock_gate checks the clk_mac edges each configuration must have.
 //
@@ -68,6 +69,8 @@ module mac_engine_tb #(
         .b_we    (b_we),
         .b_wdata (b_wdata)
     );
+
+    mac_engine_bind u_mac_engine_bind ();              // A-MAC-1..6 (tb/sva)
 
     initial forever #5 clk = ~clk;
 
@@ -1303,20 +1306,154 @@ module mac_engine_tb #(
         if (n_str < 400 || u_dtcm.n_writes < 300) report(2, "t_str_random: too few STORE_RESULTs");
     endtask
 
+    // ---- every K, and many seeds (coverage review 2027-01-01, gap G1) ---------------------------
+    // Before these two tests only K = 4..64 and 1024 were ever executed, while the networks use 96, 192,
+    // 384 and 784: a step counter that lost bit 6 passed the whole suite.
+    localparam logic [31:0] RND_W = DTCM_BASE + 32'h8000;    // operands of t_k_sweep, 4 KB each
+    localparam logic [31:0] RND_I = DTCM_BASE + 32'hA000;
+    localparam logic [31:0] RND_P = DTCM_BASE + 32'h1_0000;  // parameter blocks of t_rand_seeds
+
+    // Every legal K once: LOAD, LOAD, COMPUTE (clr), STORE_RESULT on fresh random data.
+    task automatic t_k_sweep();
+        reset_all();
+        rng = 32'h0C0F_FEE5;
+        fill_random(RND_W, 1024);
+        fill_random(RND_I, 1024);
+        put_param(STR_P, 1000, -1000, 5, 70000, 768, 20);
+        for (int k = 4; k <= KMAX; k += 4) begin
+            push(OP_LDW, RND_W, k, 1'b0);
+            push(OP_LDI, RND_I, k, 1'b0);
+            push(OP_MAC, 32'd0, k, 1'b1);
+            push(OP_STR, STR_D, STR_P, 1'b0);
+            compare($sformatf("K=%0d", k));
+            // fresh operands for the next K, so stale buffer entries differ from the new ones
+            for (int n = 0; n < 8; n++) begin
+                rng = xorshift32(rng);
+                mem_write(RND_W + 4 * (rng[9:0]), xorshift32(rng));
+                mem_write(RND_I + 4 * (rng[19:10]), ~xorshift32(rng));
+            end
+        end
+        check_mem("K sweep");
+        expect_errs("K sweep", 32'd0);
+    endtask
+
+    // Random mix of every command, legal and illegal, with K up to KMAX, random idle gaps, READ_RESULT and
+    // W1C / npu_status reads in between. Every seed starts from reset with new data.
+    task automatic t_rand_seeds();
+        int unsigned r, q, n_seeds, seed0, n_ok, n_bad, n_str;
+        logic [31:0] k, addr;
+        if (!$value$plusargs("SEEDS=%d", n_seeds)) n_seeds = 60;
+        if (!$value$plusargs("SEED0=%d", seed0))   seed0 = 1;
+        n_ok = 0; n_bad = 0; n_str = 0;
+        for (int unsigned sd = seed0; sd < seed0 + n_seeds; sd++) begin
+            reset_all();
+            rng = 32'h9E37_79B9 * sd;                          // never 0 for sd >= 1: the factor is odd
+            fill_random(DTCM_BASE, 4096);                      // 16 KB of data
+            for (int p = 0; p < 32; p++) begin                 // 32 parameter blocks, the last with a bad S
+                rng = xorshift32(rng);
+                r   = rng;
+                put_param(RND_P + 32 * p, $signed(r) >>> 10, $signed(r) >>> 14, $signed(r) >>> 8,
+                          -($signed(r) >>> 12), 1 + (r % 3000), p == 31 ? 0 : 1 + p);
+            end
+            push(OP_LDW, DTCM_BASE, KMAX, 1'b0);               // every buffer entry written (spec 7.2)
+            push(OP_LDI, DTCM_BASE + 32'h1000, KMAX, 1'b0);
+            push(OP_MAC, 32'd0, KMAX, 1'b1);
+            for (int n = 0; n < 150; n++) begin
+                rng = xorshift32(rng); r = rng;
+                rng = xorshift32(rng); q = rng;
+                // K: 1 in 16 any 16-bit value (mostly illegal), else legal, half of them up to KMAX
+                k    = (q[3:0] == 0) ? 32'(q[31:16]) : 4 * (1 + (q[31:16] % (q[4] ? KMAX / 4 : 32)));
+                addr = DTCM_BASE + 16 * (r[31:20] % 768) + (r[19:15] == 0 ? 4 : 0);
+                if (load_quads(OP_LDW, addr, k) != 0) n_ok++; else n_bad++;
+                case (r[3:0])
+                    0, 1, 2:    push(OP_LDW, addr, k, 1'b0);
+                    3, 4, 5:    push(OP_LDI, addr, k, 1'b0);
+                    6, 7, 8, 9: push(OP_MAC, r, k, r[8]);
+                    10, 11, 12: begin
+                        push(OP_STR, DTCM_BASE + 16 * (r[31:20] % 1024), RND_P + 32 * q[12:8], r[8]);
+                        n_str++;
+                    end
+                    13:         push(r[8] ? OP_ILLEGAL : CMD_OP_W'(5 + (r[9] ? 1 : 0)), r, q, r[10]);
+                    14:         compare($sformatf("seed %0d step %0d", sd, n));
+                    default: begin
+                        drain();
+                        csr_write(CSR_NPU_STATUS, q);
+                        compare($sformatf("seed %0d W1C step %0d", sd, n));
+                    end
+                endcase
+                if (r[14:12] == 0) repeat (r[7:4]) tick();
+            end
+            compare($sformatf("seed %0d end", sd));
+            check_mem($sformatf("seed %0d end", sd));
+        end
+        $display("  t_rand_seeds: %0d seeds x 150 steps, %0d STORE_RESULT, K/address legal in %0d of %0d draws",
+                 n_seeds, n_str, n_ok, n_ok + n_bad);
+    endtask
+
     // ---- runner --------------------------------------------------------------------------------
-    string TESTS [$] = '{
-        "t_single_k4", "t_k8_layout", "t_k_kmax", "t_k0", "t_k_too_big", "t_k_mod4", "t_addr_oob",
-        "t_addr_misaligned", "load_addr_wraps_32bit", "compute_k0_clr_keeps_acc", "t_illegal",
-        "t_clr_vs_acc", "t_stale_quads", "t_wrap", "t_fifo_full", "t_read_while_busy", "t_w1c",
-        "t_csr_write_semantics", "t_reset_state", "t_latency", "t_clock_gate",
-        "t_str_layout", "t_str_errors", "t_str_param_addr_not_k", "t_str_legal_edges", "t_str_then_ldi",
-        "t_str_latency", "t_str_reset", "t_str_random"
-    };
+    // The tests, in five groups. Verilator builds one group at a time (+define+TB_SPLIT+TB_GROUP_x, see
+    // sim/verilator/Makefile): it expands every task at its call, and the whole suite in one build needs
+    // more than 7 GB of RAM. Without TB_SPLIT (QuestaSim) all groups are in.
+`ifndef TB_SPLIT
+  `define TB_GROUP_A
+  `define TB_GROUP_B
+  `define TB_GROUP_C
+  `define TB_GROUP_D
+  `define TB_GROUP_E
+`endif
+    string TESTS [$];
+
+    function automatic void list_tests();
+`ifdef TB_GROUP_A
+        TESTS.push_back("t_single_k4");
+        TESTS.push_back("t_k8_layout");
+        TESTS.push_back("t_k_kmax");
+        TESTS.push_back("t_k0");
+        TESTS.push_back("t_k_too_big");
+        TESTS.push_back("t_k_mod4");
+        TESTS.push_back("t_addr_oob");
+`endif
+`ifdef TB_GROUP_B
+        TESTS.push_back("t_addr_misaligned");
+        TESTS.push_back("load_addr_wraps_32bit");
+        TESTS.push_back("compute_k0_clr_keeps_acc");
+        TESTS.push_back("t_illegal");
+        TESTS.push_back("t_clr_vs_acc");
+        TESTS.push_back("t_stale_quads");
+        TESTS.push_back("t_wrap");
+`endif
+`ifdef TB_GROUP_C
+        TESTS.push_back("t_fifo_full");
+        TESTS.push_back("t_read_while_busy");
+        TESTS.push_back("t_w1c");
+        TESTS.push_back("t_csr_write_semantics");
+        TESTS.push_back("t_reset_state");
+        TESTS.push_back("t_latency");
+        TESTS.push_back("t_clock_gate");
+`endif
+`ifdef TB_GROUP_D
+        TESTS.push_back("t_str_layout");
+        TESTS.push_back("t_str_errors");
+        TESTS.push_back("t_str_param_addr_not_k");
+        TESTS.push_back("t_str_legal_edges");
+        TESTS.push_back("t_str_then_ldi");
+`endif
+`ifdef TB_GROUP_E
+        TESTS.push_back("t_str_latency");
+        TESTS.push_back("t_str_reset");
+        TESTS.push_back("t_str_random");
+        TESTS.push_back("t_k_sweep");
+        TESTS.push_back("t_rand_seeds");
+`endif
+    endfunction
 
     task automatic run_one(input string name);
+        int unsigned sva_before;
+        sva_before = npu_sva_pkg::n_fail;
         cur = name;
         n_status = 0; n_value = 0; n_buffer = 0; n_other = 0;
         case (name)
+`ifdef TB_GROUP_A
             "t_single_k4":              t_single_k4();
             "t_k8_layout":              t_k8_layout();
             "t_k_kmax":                 t_k_kmax();
@@ -1324,6 +1461,8 @@ module mac_engine_tb #(
             "t_k_too_big":              t_k_too_big();
             "t_k_mod4":                 t_k_mod4();
             "t_addr_oob":               t_addr_oob();
+`endif
+`ifdef TB_GROUP_B
             "t_addr_misaligned":        t_addr_misaligned();
             "load_addr_wraps_32bit":    load_addr_wraps_32bit();
             "compute_k0_clr_keeps_acc": compute_k0_clr_keeps_acc();
@@ -1331,6 +1470,8 @@ module mac_engine_tb #(
             "t_clr_vs_acc":             t_clr_vs_acc();
             "t_stale_quads":            t_stale_quads();
             "t_wrap":                   t_wrap();
+`endif
+`ifdef TB_GROUP_C
             "t_fifo_full":              t_fifo_full();
             "t_read_while_busy":        t_read_while_busy();
             "t_w1c":                    t_w1c();
@@ -1338,19 +1479,28 @@ module mac_engine_tb #(
             "t_reset_state":            t_reset_state();
             "t_latency":                t_latency();
             "t_clock_gate":             t_clock_gate();
+`endif
+`ifdef TB_GROUP_D
             "t_str_layout":             t_str_layout();
             "t_str_errors":             t_str_errors();
             "t_str_param_addr_not_k":   t_str_param_addr_not_k();
             "t_str_legal_edges":        t_str_legal_edges();
             "t_str_then_ldi":           t_str_then_ldi();
+`endif
+`ifdef TB_GROUP_E
             "t_str_latency":            t_str_latency();
             "t_str_reset":              t_str_reset();
             "t_str_random":             t_str_random();
+            "t_k_sweep":                t_k_sweep();
+            "t_rand_seeds":             t_rand_seeds();
+`endif
             default: begin
                 $display("unknown test %s", name);
                 n_other++;
             end
         endcase
+        if (npu_sva_pkg::n_fail != sva_before)
+            report(2, $sformatf("%0d assertion failure(s)", npu_sva_pkg::n_fail - sva_before));
         if (n_status + n_value + n_buffer + n_other == 0) results.push_back($sformatf("PASS  %s", name));
         else begin
             n_failed++;
@@ -1364,6 +1514,7 @@ module mac_engine_tb #(
         int    ran;
         bit    have_only;
         $display("mac_engine_tb: configuration D%0d (GATING_EN = %0d)", GATING_EN, GATING_EN);
+        list_tests();
         have_only = $value$plusargs("TEST=%s", only);
         ran = 0;
         foreach (TESTS[n]) begin
@@ -1389,7 +1540,7 @@ module mac_engine_tb #(
 
     // a stuck run must fail, not hang
     initial begin
-        #(10 * 4_000_000);
+        #(10 * 40_000_000);
         $fatal(1, "FAIL global timeout in test %s", cur);
     end
 endmodule

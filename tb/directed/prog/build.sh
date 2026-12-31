@@ -32,7 +32,7 @@ to_words() {   # <elf> <section> <out.hex>
     [ "$first" = "$want" ] || { echo "build.sh: $3: first word $first, expected $want (byte order)" >&2; exit 1; }
 }
 
-for src in t_*.S; do
+for src in t_*.S neg_*.S; do          # neg_*: must end in RESULT: FAIL (assertion self-tests)
     name=${src%.S}
     # .text at the ITCM base, .data at DTCM_BASE (spec 4.1); no startup files or libraries.
     "${P}gcc" $MARCH -nostdlib -nostartfiles -Wl,-Ttext=0x0 -Wl,-Tdata=0x40000 -Wl,--no-relax \

@@ -14,6 +14,7 @@ gcc -std=c99 -O1 -shared -fPIC -I"$ROOT/model/c" -o "$LIB" "$ROOT/model/c/npu_re
 vlib out/work_mac >/dev/null
 vlog -sv -work out/work_mac \
      "$ROOT/rtl/top/npu_pkg.sv" "$ROOT/rtl/prim/npu_clk_gate.sv" "$ROOT/rtl/npu/cmd_fifo.sv" "$ROOT/rtl/npu/pe_array.sv" "$ROOT/rtl/npu/ppu.sv" "$ROOT/rtl/npu/mac_engine.sv" \
+     "$ROOT/tb/sva/npu_sva_pkg.sv" "$ROOT/tb/sva/mac_engine_sva.sv" "$ROOT/tb/sva/mac_engine_bind.sv" \
      "$ROOT/tb/uvm/common/npu_dpi_pkg.sv" "$ROOT/tb/directed/dtcm_model.sv" "$ROOT/tb/directed/mac_engine_tb.sv" \
      > out/mac_vlog.log 2>&1 || { cat out/mac_vlog.log; exit 1; }
 PLUS=""
@@ -21,5 +22,5 @@ PLUS=""
 GATING=${GATING:-0}                       # GATING=1 bash sim/questa/run_mac_directed.sh  -> D1
 vsim -c -lib out/work_mac -sv_lib "${LIB%.*}" -GGATING_EN=$GATING mac_engine_tb $PLUS -do "run -all; quit -f" \
      > out/mac_vsim_d$GATING.log 2>&1
-grep -E "^# (mac_engine_tb: configuration|PASS|FAIL|  FAIL|  latency|RESULT|---- |\*\* (Error|Fatal))" out/mac_vsim_d$GATING.log | sed 's/^# //'
+grep -E "^# (mac_engine_tb: configuration|PASS|FAIL|  FAIL|SVA: FAIL|  latency|RESULT|---- |\*\* (Error|Fatal))" out/mac_vsim_d$GATING.log | sed 's/^# //'
 grep -q "RESULT: PASS" out/mac_vsim_d$GATING.log

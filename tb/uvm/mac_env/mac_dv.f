@@ -5,6 +5,8 @@
 // +incdir+<questa>/verilog_src/uvm-1.2/src to vlog (the vsim log then shows UVM-1.2).
 // The DPI library is model/c/npu_ref.c (run.py builds it). Package order matters: npu_pkg first.
 +incdir+tb/uvm/mac_env
+// assertion failures become UVM_ERROR, and the coverage probe is bound
++define+SVA_UVM
 rtl/top/npu_pkg.sv
 rtl/prim/npu_clk_gate.sv
 rtl/npu/cmd_fifo.sv

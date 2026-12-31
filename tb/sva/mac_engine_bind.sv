@@ -5,6 +5,7 @@
 // wherever the module holding it is elaborated, so any top that wraps mac_engine (mac_tb_top, and later
 // Task 18's npu_tb_top) instantiates this module once and gets the same checks:
 //     mac_engine_bind u_mac_engine_bind ();
+// mac_probe_if is bound only with +define+SVA_UVM: it serves mac_env's coverage.
 // The port expressions are names inside mac_engine (state_q, u_fifo.count_q, head, ...). The probe's
 // instance name u_probe is fixed: the tops reach it as <engine instance>.u_probe.
 module mac_engine_bind;
@@ -27,6 +28,7 @@ module mac_engine_bind;
         .head_addr    (head.addr)
     );
 
+`ifdef SVA_UVM
     bind mac_engine mac_probe_if u_probe (
         .clk        (clk),
         .rst_n      (rst_n),
@@ -34,4 +36,5 @@ module mac_engine_bind;
         .fifo_count (u_fifo.count_q),
         .fifo_full  (fifo_full)
     );
+`endif
 endmodule
