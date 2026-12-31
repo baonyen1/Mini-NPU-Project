@@ -110,8 +110,70 @@ module mac_engine_tb #(
     bit                  wbuf_valid [BUF_DEPTH];
     bit                  ibuf_valid [BUF_DEPTH];
 
+    // ---- scoreboard counters and functional coverage ---------------------------------------------
+    // sb_*: comparisons made against npu_ref or a hand value. Printed as one SCOREBOARD line.
+    // fcov: hits per bin. fcov_declare() lists every bin, so a bin that is never hit is printed with 0
+    // instead of being absent. One "FCOV <bin> <hits>" line per bin; tools/coverage.py adds up the groups.
+    longint unsigned sb_status = 0, sb_acc = 0, sb_buffer = 0, sb_mem = 0, sb_bad = 0;
+    longint unsigned fcov [string];
+
+    function automatic string k_bin(input logic [31:0] k);
+        if (k == 0)           return "k0";
+        if (k[1:0] != 2'b00)  return "k_mod4";
+        if (k > KMAX)         return "k_gt_max";
+        if (k == 4)           return "k4";
+        if (k < 64)           return "k8_60";
+        if (k < 512)          return "k64_508";
+        if (k < KMAX)         return "k512_1020";
+        return "k1024";
+    endfunction
+
+    function automatic string op_name(input logic [CMD_OP_W-1:0] op);
+        case (op)
+            OP_LDW:  return "ldw";
+            OP_LDI:  return "ldi";
+            OP_MAC:  return "mac";
+            OP_STR:  return "str";
+            default: return "illegal";
+        endcase
+    endfunction
+
+    function automatic void fcov_declare();
+        string kb [8] = '{"k0", "k_mod4", "k_gt_max", "k4", "k8_60", "k64_508", "k512_1020", "k1024"};
+        string st [11] = '{"idle_check", "check_idle", "check_load", "check_mac", "check_param", "load_idle",
+                           "mac_idle", "param_idle", "param_post", "post_store", "store_idle"};
+        string er [5] = '{"k", "addr", "illegal", "align", "param"};
+        for (int o = 0; o < 3; o++)
+            for (int k = 0; k < 8; k++) fcov[{"cmd.", op_name(CMD_OP_W'(o)), ".", kb[k]}] = 0;
+        fcov["cmd.illegal"]  = 0;
+        fcov["mac.clr0"]     = 0;
+        fcov["mac.clr1"]     = 0;
+        fcov["load.first_quad"]    = 0;
+        fcov["load.last_quad"]     = 0;
+        fcov["load.one_past_end"]  = 0;
+        for (int s = 1; s < 32; s++) fcov[$sformatf("str.s%0d", s)] = 0;
+        fcov["str.byte_zero"]      = 0;
+        fcov["str.byte_mid"]       = 0;
+        fcov["str.byte_127"]       = 0;
+        for (int e = 0; e < 5; e++) begin
+            fcov[{"err.set.", er[e]}]   = 0;
+            fcov[{"err.clear.", er[e]}] = 0;
+        end
+        for (int n = 0; n < FIFO_DEPTH; n++) fcov[$sformatf("fifo.push_at_%0d", n)] = 0;
+        fcov["fifo.stall_full"] = 0;
+        for (int t = 0; t < 11; t++) fcov[{"fsm.", st[t]}] = 0;
+    endfunction
+
+    function automatic void fcov_hit(input string b);
+        if (!fcov.exists(b)) begin
+            $display("FCOV undeclared bin %s", b);
+            n_other++;
+        end else fcov[b]++;
+    endfunction
+
     function automatic void report(input int kind, input string msg);
         string cls;
+        sb_bad++;
         case (kind)
             0:       begin n_status++; cls = "status"; end
             1:       begin n_value++;  cls = "value";  end
@@ -207,6 +269,7 @@ module mac_engine_tb #(
         int bad;
         bad = 0;
         for (int s = 0; s < BUF_DEPTH; s++) begin
+            sb_buffer += 64'(wbuf_valid[s]) + 64'(ibuf_valid[s]);
             // (no bad++ inside the if condition: Verilator 5.020 stops with an internal error on it)
             if (wbuf_valid[s] && dut.wbuf[s] !== exp_wbuf[s]) begin
                 if (bad < 2) report(3, $sformatf("%s: WBUF[%0d] = %032x, expected %032x", where, s, dut.wbuf[s], exp_wbuf[s]));
@@ -221,12 +284,76 @@ module mac_engine_tb #(
         end
     endtask
 
+    int fcov_fate;                                     // of the STORE_RESULT being pushed
+
+    function automatic void fcov_cmd(input logic [CMD_OP_W-1:0] op, input logic [31:0] addr, input logic [31:0] k, input logic clr);
+        int unsigned s;
+        fcov_hit($sformatf("fifo.push_at_%0d", dut.u_fifo.count_q));       // sampled before the edge's update
+        if (op == OP_LDW || op == OP_LDI || op == OP_MAC) fcov_hit({"cmd.", op_name(op), ".", k_bin(k)});
+        else if (op != OP_STR)                            fcov_hit("cmd.illegal");
+        if (op == OP_MAC && load_quads(OP_LDW, DTCM_BASE, k) != 0) fcov_hit(clr ? "mac.clr1" : "mac.clr0");
+        if (load_quads(op, addr, k) != 0) begin
+            if (addr == DTCM_BASE)          fcov_hit("load.first_quad");
+            if (addr + 4 * k == DTCM_END)   fcov_hit("load.last_quad");
+        end else if ((op == OP_LDW || op == OP_LDI) && k != 0 && k <= KMAX && k[1:0] == 2'b00 &&
+                     addr >= DTCM_BASE && addr + 4 * k == DTCM_END + QUAD_BYTES) fcov_hit("load.one_past_end");
+        fcov_fate = (op == OP_STR) ? str_fate(addr, k) : 0;
+        if (fcov_fate == 2) begin
+            s = npu_ref_mem_read((k - DTCM_BASE) / 4 + 5);
+            fcov_hit($sformatf("str.s%0d", s));
+        end
+    endfunction
+
+    // what an executed STORE_RESULT wrote, by class of byte (from the model: program order)
+    function automatic void fcov_result(input logic [CMD_OP_W-1:0] op, input logic [31:0] addr, input logic [31:0] k);
+        logic [31:0] w;
+        if (op == OP_STR && fcov_fate == 2)
+            for (int i = 0; i < 4; i++) begin
+                w = npu_ref_mem_read((addr - DTCM_BASE) / 4 + i);
+                for (int b = 0; b < 4; b++)
+                    fcov_hit(w[8*b +: 8] == 8'd0 ? "str.byte_zero" : w[8*b +: 8] == 8'd127 ? "str.byte_127" : "str.byte_mid");
+            end
+    endfunction
+
+    // FSM transitions and error bits, white-box, once per cycle
+    logic [2:0] fsm_prev = 3'd0;
+    logic [4:0] err_prev = 5'd0;
+    always @(negedge clk) begin
+        if (!rst_n) begin
+            fsm_prev = 3'd0;
+            err_prev = 5'd0;
+        end else begin
+            if (dut.state_q !== fsm_prev)
+                case ({fsm_prev, dut.state_q})
+                    {3'd0, 3'd1}: fcov_hit("fsm.idle_check");
+                    {3'd1, 3'd0}: fcov_hit("fsm.check_idle");
+                    {3'd1, 3'd2}: fcov_hit("fsm.check_load");
+                    {3'd1, 3'd3}: fcov_hit("fsm.check_mac");
+                    {3'd1, 3'd4}: fcov_hit("fsm.check_param");
+                    {3'd2, 3'd0}: fcov_hit("fsm.load_idle");
+                    {3'd3, 3'd0}: fcov_hit("fsm.mac_idle");
+                    {3'd4, 3'd0}: fcov_hit("fsm.param_idle");
+                    {3'd4, 3'd5}: fcov_hit("fsm.param_post");
+                    {3'd5, 3'd6}: fcov_hit("fsm.post_store");
+                    {3'd6, 3'd0}: fcov_hit("fsm.store_idle");
+                    default:      report(2, $sformatf("illegal FSM transition %0d -> %0d", fsm_prev, dut.state_q));
+                endcase
+            for (int e = 0; e < 5; e++)
+                if (dut.err_q[e] !== err_prev[e])
+                    fcov_hit({dut.err_q[e] ? "err.set." : "err.clear.",
+                              e == 0 ? "k" : e == 1 ? "addr" : e == 2 ? "illegal" : e == 3 ? "align" : "param"});
+            fsm_prev = dut.state_q;
+            err_prev = dut.err_q;
+        end
+    end
+
     // Present one command and hold it until the engine accepts it. Consecutive calls are back to back.
     task automatic push(input logic [CMD_OP_W-1:0] op, input logic [31:0] addr, input logic [31:0] k, input logic clr);
         int waited;
         waited = 0;
         cmd_op = op; cmd_addr = addr; cmd_k = k; cmd_clr = clr; cmd_valid = 1'b1;
         while (cmd_ready !== 1'b1) begin
+            if (waited == 0) fcov_hit("fifo.stall_full");
             tick();
             waited++;
             if (waited > DRAIN_LIMIT) begin
@@ -243,7 +370,9 @@ module mac_engine_tb #(
             if (fate >= 1) exp_reads += 2;
             if (fate == 2) exp_writes += 1;
         end
+        fcov_cmd(op, addr, k, clr);
         npu_ref_cmd(op, addr, k, clr);
+        fcov_result(op, addr, k);
         exp_reads += load_quads(op, addr, k);
         shadow_load(op, addr, load_quads(op, addr, k));
         #1 cmd_valid = 1'b0;
@@ -287,6 +416,8 @@ module mac_engine_tb #(
         logic [31:0] st;
         drain();
         csr_read(CSR_NPU_STATUS, st);
+        sb_status++;
+        sb_acc += 16;
         if (st !== npu_ref_status())
             report(0, $sformatf("%s: npu_status %08x, npu_ref %08x", where, st, npu_ref_status()));
         if (u_dtcm.n_reads !== exp_reads)
@@ -311,6 +442,7 @@ module mac_engine_tb #(
         int bad;
         bad = 0;
         drain();
+        sb_mem += DTCM_BYTES / 4;
         for (int w = 0; w < DTCM_BYTES / 4; w++)
             if (u_dtcm.mem[w] !== npu_ref_mem_read(w)) begin
                 if (bad < 2) report(1, $sformatf("%s: DTCM word %0d = %08x, npu_ref %08x", where, w, u_dtcm.mem[w], npu_ref_mem_read(w)));
@@ -332,6 +464,7 @@ module mac_engine_tb #(
         rd_idx = idx;
         rd_req = 1'b1;
         #1;
+        sb_acc++;
         if (rd_data !== want) report(1, $sformatf("%s: acc[%0d] = %08x, expected %08x", where, idx, rd_data, want));
         rd_req = 1'b0;
     endtask
@@ -1515,6 +1648,7 @@ module mac_engine_tb #(
         bit    have_only;
         $display("mac_engine_tb: configuration D%0d (GATING_EN = %0d)", GATING_EN, GATING_EN);
         list_tests();
+        fcov_declare();
         have_only = $value$plusargs("TEST=%s", only);
         ran = 0;
         foreach (TESTS[n]) begin
@@ -1529,6 +1663,9 @@ module mac_engine_tb #(
         end
         $display("---- mac_engine_tb summary ----");
         foreach (results[n]) $display("%s", results[n]);
+        foreach (fcov[b]) $display("FCOV %s %0d", b, fcov[b]);
+        $display("SCOREBOARD mac_engine_tb tests=%0d status=%0d accumulators=%0d buffer_quads=%0d dtcm_words=%0d mismatches=%0d",
+                 ran, sb_status, sb_acc, sb_buffer, sb_mem, sb_bad);
         if (n_failed == 0) begin
             $display("RESULT: PASS");
             $finish;

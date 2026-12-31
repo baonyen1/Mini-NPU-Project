@@ -127,4 +127,4 @@ Choices the spec left open:
 | `cmd_op` 5, 6, 7 | `err_illegal`, like 3 | ignore them |
 | Parameter block and destination overlap | defined: all parameters are read before the write | an error |
 
-Checks: `tb/directed/ppu_tb.sv` (PPU alone), the `t_str_*` tests of `tb/directed/mac_engine_tb.sv`, the port-B write part of `tb/directed/dtcm_dp_tb.sv`, and A-MAC-3, 5, 6 in `tb/sva`. `mac_env` does not issue `STORE_RESULT`; it only checks that port B is never written. The core cannot issue the command yet: `npu_top` zero-extends its 2-bit `cmd_op` until plan 2027-01-01, Task 5.
+Checks: `tb/directed/ppu_tb.sv` (PPU alone), the `t_str_*` tests of `tb/directed/mac_engine_tb.sv`, the port-B write part of `tb/directed/dtcm_dp_tb.sv`, and A-MAC-3, 5, 6 in `tb/sva`. Since 2027-01-01 `mac_engine_tb` also runs every K from 4 to 1024 (`t_k_sweep`) and 60 random seeds (`t_rand_seeds`), with the assertions bound. `mac_env` does not issue `STORE_RESULT`; it only checks that port B is never written. The core cannot issue the command yet: `npu_top` zero-extends its 2-bit `cmd_op` until plan 2027-01-01, Task 5.

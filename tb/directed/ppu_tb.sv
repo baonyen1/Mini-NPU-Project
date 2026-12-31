@@ -198,6 +198,7 @@ module ppu_tb;
 
         $display("ppu_tb: %0d vectors, start to done %0d cycles, random bytes: %0d zero, %0d saturated, %0d between",
                  vectors, latency, n_zero, n_sat, n_mid);
+        $display("SCOREBOARD ppu_tb vectors=%0d bytes=%0d mismatches=%0d", vectors, 16 * vectors, errors);
         if (errors == 0) begin
             $display("RESULT: PASS");
             $finish;

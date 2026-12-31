@@ -81,7 +81,12 @@ Be honest. Say plainly when a design, claim or plan is weak, and why. Point out 
 Students work on Windows (PowerShell, `python`). CI runs on Ubuntu 24.04 (`python3`, Icarus Verilog 12, `binutils-riscv64-unknown-elf`).
 
 ```powershell
-# Core regression: the only automated check today, and exactly what CI runs
+# Everything that needs no UVM: one command, also what CI runs. Linux/WSL; about 8 minutes on 2 cores
+python3 tools/check_all.py                 # core, models, golden, lint, dtcm, fifo, ppu, engine, programs, nets; --list, --only, --d1
+python  tools/check_all.py --sim questa    # the RTL part on QuestaSim, from Git Bash with vlog/vsim and gcc on PATH
+python3 tools/coverage.py                  # scoreboard, code and functional coverage of the whole project (Verilator, Linux/WSL)
+
+# Core regression, a part of check_all
 python tools/rv32i_check/run_all.py        # all suites; exit 0 = PASS (8 suites: RefISS hand values, ISA, hazard/random, M, Zicsr, Zbb/Zifencei, custom-0, memory/RVVI)
 python tools/rv32i_check/tests_isa.py      # one test per instruction, plus corner tests
 python tools/rv32i_check/tests_hazard.py   # directed hazard/control tests + 300 random programs
@@ -92,6 +97,8 @@ make -C model/c test                       # npu_ref (Task 10) and rv_iss (Task 
 make -C model/c xcheck                     # rv_iss vs the Python RefISS on every rv32i_check program (run run_all.py first)
 python -m pytest model/py/tests -v           # golden_int8 (Task 2b); needs numpy, pytest and gcc (cross-check with npu_ref)
 make -C sim/verilator test_ppu             # ppu.sv alone against npu_ref, 10,000 random vectors; Linux/WSL, needs Verilator
+make -C sim/verilator test_nets            # MNIST and person_crop on npu_top against the golden logits (tb/net/run_nets.sh)
+make -C sim/verilator test_npu_top         # assembly programs on npu_top, with the assertions of tb/sva
 make -C sim/verilator test_dtcm_dp         # dtcm_dp directed test, twice (empty memory, +DTCM fixture); Linux/WSL, needs Verilator
 
 # Finish a task: regression -> commit -> rebase on the teammate's work -> regression -> push
@@ -218,5 +225,8 @@ This is a small design *inspired by* CoralNPU (`google-coral/coralnpu`, commit `
 - `model/py/golden_int8.py` (Task 2b, 2026-10-23) is the integer oracle; the notebook imports it. Its unit tests are the gate: `python -m pytest model/py/tests -v`. They compile `model/c/npu_ref.c` with the host gcc for the cross-check.
 - Task 11 does not wait for Tấn's §6/§7.1 sign-off (spec D20, 2026-10-26): do not block on it. The freeze itself still needs both ticks in the spec header. What each student does next is the "Next actions" list in the Phase 1 plan.
 - `STORE_RESULT` and the PPU (plan 2027-01-01, Tasks 2 to 4) were written by Claude at Bảo's request on 2027-01-01: `npu_ref`, `rtl/npu/ppu.sv`, `mac_engine`, `dtcm_dp` port-B write; walkthrough in `docs/mac_engine.md` §8. Bảo still has to read them and be able to defend every line. They sit on branch `feat/ppu` until plan Task 6 passes, because §6 and §7.1 change and need Tấn's signature. The core cannot issue the command yet (`npu_top` zero-extends its 2-bit `cmd_op`, Task 5 is Tấn's). `mac_env` was only adapted to the new widths and has **not** been run again on QuestaSim.
-- `mac_engine_tb` no longer builds on a machine with 7 GB of RAM (g++ ran out of memory on the one large Verilator file, 2027-01-01); on QuestaSim it is one `vlog` as before.
+- UVM is not a goal of the current phase (Bảo, 2027-01-01); `mac_env` stays as it is and has not been run since the RTL changed. The checks that count are those of `tools/check_all.py`. `tb/sva` reports through `npu_sva_pkg` without UVM and through `UVM_ERROR` with `+define+SVA_UVM` (in `mac_dv.f`).
+- `mac_engine_tb` is built in five groups under Verilator (`TB_SPLIT`, `sim/verilator/Makefile`): in one piece g++ needed more than 7 GB of RAM. On QuestaSim it is one `vlog` as before.
+- `tb/net/fw` is verification firmware (Track B). `ppu.itcm.hex` needs the core of plan Task 5 and fails until then. After editing it run `bash tb/net/fw/build.sh` (needs `gcc-riscv64-unknown-elf`); the hex files are committed.
+- None of the QuestaSim scripts changed or added on 2027-01-01 has been run on QuestaSim: ⚠️ unverified.
 - `../SeniorProject1` is the Senior Project 1 repo (DFS, Q-learning). Only the core came over. Do not edit it from here.

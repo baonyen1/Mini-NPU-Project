@@ -53,7 +53,10 @@ Claude viết Task 2, 3, 4 theo yêu cầu của Bảo, trên nhánh `feat/ppu`.
 | 2 | Xong |
 | 3 | Xong (Verilator) |
 | 4 | RTL xong, test trực tiếp qua trên Verilator; **Bước 6 `mac_regress` chưa chạy** |
-| 5 đến 10 | Chưa bắt đầu |
+| 5 (Tấn) | Chưa bắt đầu. Bản vá tham khảo 4 dòng RTL đã chạy thử được, xem báo cáo |
+| 7 | Xong |
+| 9 | Xong trên Verilator, dùng firmware kiểm thử `tb/net/fw` |
+| 6, 8, 10 | Chưa bắt đầu |
 
 **Không chạy `tools/finish_task.*` khi đang ở `feat/ppu`:** script push thẳng lên `main`.
 
@@ -185,9 +188,9 @@ Bảng 5 lớp dài 176 byte, vừa vùng 256 byte. Khối tham số 32 byte m�
 
 **Lệnh:** `python model/py/pack_weights.py --net {mnist,person} --out build/<net>/` → `dtcm.hex` (batch 0 đã nạp), `x_batch_<b>.hex`, `golden_logits.hex`, `net.json` (địa chỉ, số MAC, SHA-256 của bộ export).
 
-- [ ] **Bước 1: viết test hỏng:** `test_roundtrip` (đọc ngược `dtcm.hex` ra đúng trọng số); `test_alignment` (mọi địa chỉ chia hết 16); `test_no_overlap`; `test_fits_lower_half` (≤ 65.536 byte); `test_person_patch_order` (thứ tự Z khớp `testvec_input.mem`); `test_npu_ref_forward` (chạy ảnh batch 0 qua `npu_ref` bằng chính `dtcm.hex`, logit khớp golden, cho cả hai mạng).
-- [ ] **Bước 2:** `python -m pytest model/py/tests -v` → hỏng. **Bước 3:** cài đặt. **Bước 4:** PASS.
-- [ ] **Bước 5:** commit `feat(model): pack any network into a DTCM image`.
+- [x] **Bước 1: viết test hỏng:** `test_roundtrip` (đọc ngược `dtcm.hex` ra đúng trọng số); `test_alignment` (mọi địa chỉ chia hết 16); `test_no_overlap`; `test_fits_lower_half` (≤ 65.536 byte); `test_images_match_the_export` (thay cho `test_person_patch_order`: `.npz` đã lưu sẵn theo thứ tự Z nên không dựng lại được từ ảnh); `test_npu_ref_forward` (chạy ảnh batch 0 qua `npu_ref` bằng chính `dtcm.hex`, logit khớp golden, cho cả hai mạng).
+- [x] **Bước 2:** `python -m pytest model/py/tests -v` → hỏng. **Bước 3:** cài đặt. **Bước 4:** PASS.
+- [x] **Bước 5:** commit `feat(model): pack any network into a DTCM image`.
 
 ### Task 8: firmware chung (Tấn)
 
@@ -205,16 +208,16 @@ Bảng 5 lớp dài 176 byte, vừa vùng 256 byte. Khối tham số 32 byte m�
 
 ### Task 9: testbench chạy mạng
 
-**File:** tạo `tb/directed/npu_net_tb.sv`, `sim/questa/run_net.sh`.
+**File:** `tb/net/npu_net_tb.sv`, `tb/net/run_nets.sh`, firmware kiểm thử `tb/net/fw/`.
 
-**Giao tiếp:** `+ITCM`, `+DTCM`, `+NET_DIR=build/<net>`, `+N_BATCH=<n>`, `+BATCH_ORDER=<file>` (tùy chọn). Khi có `BATCH_DONE`: đọc logit bằng backdoor, so với `golden_logits.hex`, nạp `x_batch_<b>.hex`, ghi `mailbox` = 1, hoặc 2 sau batch cuối. In mỗi batch một dòng `BATCH b mismatches=… mcycle=… busy=…`.
+**Giao tiếp:** `+ITCM`, `+DTCM`, `+NET0=<dir>`, `+NET1=<dir>`, `+N_BATCH=<n>`, `+ORDER_SEED=<n>` (tùy chọn). Khi có `BATCH_DONE`: đọc logit bằng backdoor, so với `golden_logits.hex`, nạp `x_batch_<b>.hex`, ghi `mailbox` = 1, hoặc 2 sau batch cuối. In mỗi batch một dòng `BATCH b mismatches=… mcycle=… busy=…`.
 
-- [ ] **Bước 1:** test âm: sửa một byte trọng số trong bản sao `dtcm.hex` → testbench phải báo FAIL. Test này chứng minh phép so có tác dụng.
-- [ ] **Bước 2:** MNIST 1 batch, rồi 1.000 ảnh (250 batch) → `RESULT: PASS` (W1).
-- [ ] **Bước 3:** person_crop 100 ảnh (25 batch) → `RESULT: PASS` (W8).
-- [ ] **Bước 4:** đảo thứ tự batch → logit từng ảnh không đổi.
-- [ ] **Bước 5:** MNIST, reset, nạp person_crop trong cùng một lần mô phỏng → vẫn khớp.
-- [ ] **Bước 6:** commit `test(top): run a whole network against the golden logits`.
+- [x] **Bước 1:** test âm: sửa một byte trọng số trong bản sao `dtcm.hex` → testbench phải báo FAIL. Test này chứng minh phép so có tác dụng.
+- [x] **Bước 2:** MNIST 1 batch, rồi 1.000 ảnh (250 batch) → `RESULT: PASS` (W1).
+- [x] **Bước 3:** person_crop 100 ảnh (25 batch) → `RESULT: PASS` (W8).
+- [x] **Bước 4:** đảo thứ tự batch → logit từng ảnh không đổi.
+- [x] **Bước 5:** MNIST, reset, nạp person_crop trong cùng một lần mô phỏng → vẫn khớp.
+- [x] **Bước 6:** commit `test(top): run a whole network against the golden logits`.
 
 ### Task 10: đo từng mạng **[support]**
 
