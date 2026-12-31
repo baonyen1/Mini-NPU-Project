@@ -61,7 +61,7 @@ This is functional evidence only. The switching-activity estimate and the D0/D1 
 
 ## 5. Reset (D18)
 
-`rst_n` is active low with asynchronous assert; its release is synchronised in `npu_top` (Phase 2 Task 14). Every flop except the FIFO entries, WBUF, IBUF and the buffer read registers is reset asynchronously: FIFO pointers and count, FSM, error bits, `npu_busy_cyc`, the step counter and flags, and the 16 accumulators. The unreset storage is only read under a valid qualifier (FIFO count, `step_q`) or after a LOAD wrote it (spec §7.2). `t_reset_state` asserts `rst_n` 1 ns after an edge, in a LOAD cycle with commands queued, and reads both CSRs, `cmd_ready`, `rd_ready`, `b_req` and all 16 results before the next clock edge.
+`rst_n` is active low with asynchronous assert; its release is synchronised in `npu_top` (Phase 2 Task 14). Every flop except the FIFO entries, WBUF, IBUF, the buffer read registers and the PPU's `sum_q` and `prod_q` (§8) is reset asynchronously: FIFO pointers and count, FSM, error bits, `npu_busy_cyc`, the step counter and flags, and the 16 accumulators. The unreset storage is only read under a valid qualifier (FIFO count, `step_q`) or after a LOAD wrote it (spec §7.2). `t_reset_state` asserts `rst_n` 1 ns after an edge, in a LOAD cycle with commands queued, and reads both CSRs, `cmd_ready`, `rd_ready`, `b_req` and all 16 results before the next clock edge.
 
 ## 6. Choices the spec left open, and recorded deviations
 
@@ -122,7 +122,7 @@ Choices the spec left open:
 
 | Behaviour the spec does not define | What the RTL does | Alternative |
 |---|---|---|
-| Both DTCM ports write the same word in one cycle (software must not do it) | port B wins, in every simulator | undefined; needed if FPGA block RAM inference does not accept one process with two writes (not checked, no synthesis in Senior Project 2) |
+| Both DTCM ports write the same word in one cycle (software must not do it) | port B wins (one process, so the order is defined by the language; run on Verilator only) | undefined; needed if FPGA block RAM inference does not accept one process with two writes (not checked, no synthesis in Senior Project 2) |
 | Reserved words 24 and 28 of the block | ignored | an error if they are not 0 |
 | `cmd_op` 5, 6, 7 | `err_illegal`, like 3 | ignore them |
 | Parameter block and destination overlap | defined: all parameters are read before the write | an error |

@@ -43,6 +43,22 @@ Task 1 (DTCM) ─┬─► Task 2 ─► Task 3 ─► Task 4 ─┐
 
 Tasks 7, 8, 9 không chờ PPU: chúng cho ra W1, W8 và bản A, B trước.
 
+## Tiến độ (cập nhật 2027-01-01)
+
+Claude viết Task 2, 3, 4 theo yêu cầu của Bảo, trên nhánh `feat/ppu`. Báo cáo: `docs/reports/2027-01-01-ppu-store-result.md`.
+
+| Task | Trạng thái |
+|---|---|
+| 1 | Code đã có trên nhánh; Bước 4 và 5 (QuestaSim) chưa chạy, Tấn chưa ký |
+| 2 | Xong |
+| 3 | Xong (Verilator) |
+| 4 | RTL xong, test trực tiếp qua trên Verilator; **Bước 6 `mac_regress` chưa chạy** |
+| 5 đến 10 | Chưa bắt đầu |
+
+**Không chạy `tools/finish_task.*` khi đang ở `feat/ppu`:** script push thẳng lên `main`.
+
+Xong mỗi task thì viết một báo cáo trong `docs/reports/` bằng documentation subagent (CLAUDE.md mục 9).
+
 ## Điểm cần soi khi review
 
 1. **Đảo i và j:** kết quả đúng số nhưng sai chỗ. Bắt bằng dữ liệu không đối xứng (Task 2, 3, 4).
@@ -76,17 +92,17 @@ void npu_ref_cmd(uint32_t op, uint32_t addr, uint32_t k, uint32_t clr);
 /* op = NPU_OP_STR: addr = địa chỉ đích, k = địa chỉ khối tham số, clr bỏ qua */
 ```
 
-- [ ] **Bước 1: viết test hỏng.** Tên và điều phải đúng:
+- [x] **Bước 1: viết test hỏng.** Tên và điều phải đúng:
   - `test_str_layout`: 16 acc khác nhau, `bias` = {10, 20, 30, 40}, M = 1, S = 1; byte `4j + i` = `clamp((acc[i][j] + bias[i] + 1) >> 1, 0, 127)`.
   - `test_str_mnist_values`: M = 768, S = 20: 100000 → 73; −50000 → 0; 200000 → 127.
   - `test_str_wrap`: `acc + bias` và tích đều tràn 2^32; so với giá trị tính tay bằng `uint32_t`.
   - `test_str_errors`: đích lệch 4 → `ERR_ALIGN`; tham số lệch 4 → `ERR_ALIGN`; đích ở byte cuối + 1 → `ERR_ADDR`; tham số ở quad cuối (chỉ còn 16 byte) → `ERR_ADDR`; S = 0 và S = 32 → `ERR_PARAM`. Mỗi ca: đúng một bit lỗi, toàn DTCM không đổi.
   - `test_str_keeps_acc`: `npu_ref_read(0..15)` trước và sau giống nhau.
-- [ ] **Bước 2:** `make -C model/c test` → hỏng vì chưa có `NPU_OP_STR`.
-- [ ] **Bước 3:** cài đặt. Tính bằng `uint32_t`, chỉ dịch số học ở bước cuối. Nhánh `STR` phải đứng **trước** các luật về K.
-- [ ] **Bước 4:** `make -C model/c test` → `npu_ref: all tests passed`.
-- [ ] **Bước 5:** thêm `test_store_result_matches_golden` vào `model/py/tests/test_golden_int8.py`: 10.000 bộ (acc, bias, M, S) ngẫu nhiên có seed, trong phạm vi `find_ms` cho phép, so với `golden_int8.requant`. Chạy `python -m pytest model/py/tests -v` → PASS.
-- [ ] **Bước 6:** commit `feat(model): STORE_RESULT in npu_ref`.
+- [x] **Bước 2:** `make -C model/c test` → hỏng vì chưa có `NPU_OP_STR`.
+- [x] **Bước 3:** cài đặt. Tính bằng `uint32_t`, chỉ dịch số học ở bước cuối. Nhánh `STR` phải đứng **trước** các luật về K.
+- [x] **Bước 4:** `make -C model/c test` → `npu_ref: all tests passed`.
+- [x] **Bước 5:** thêm `test_store_result_matches_golden` vào `model/py/tests/test_golden_int8.py`: 10.000 bộ (acc, bias, M, S) ngẫu nhiên có seed, trong phạm vi `find_ms` cho phép, so với `golden_int8.requant`. Chạy `python -m pytest model/py/tests -v` → PASS.
+- [x] **Bước 6:** commit `feat(model): STORE_RESULT in npu_ref`.
 
 ### Task 3: `ppu.sv` chạy riêng
 
@@ -106,15 +122,15 @@ module ppu (
 );
 ```
 
-- [ ] **Bước 1: viết test hỏng.** `ppu_tb` gọi `npu_ref` qua DPI làm golden:
+- [x] **Bước 1: viết test hỏng.** `ppu_tb` gọi `npu_ref` qua DPI làm golden:
   - 10.000 vector ngẫu nhiên có seed, S đều trong 1..31.
   - Ca biên: kết quả âm, đúng 127, vượt 127, đúng nửa đơn vị làm tròn, S = 1, S = 31, tích tràn.
   - Hai lệnh liền nhau: `start` ngay sau `done`.
   - `done` đến trong 24 chu kỳ kể từ `start`.
-- [ ] **Bước 2:** chạy `make -C sim/verilator test_ppu` → hỏng vì thiếu module.
-- [ ] **Bước 3:** viết `ppu.sv`: một bộ nhân 32 bit, pipeline theo spec 8.4.
-- [ ] **Bước 4:** `RESULT: PASS`; `verilator --lint-only -Wall` không có cảnh báo mới.
-- [ ] **Bước 5:** commit `feat(npu): single-lane post-processing unit`.
+- [x] **Bước 2:** chạy `make -C sim/verilator test_ppu` → hỏng vì thiếu module.
+- [x] **Bước 3:** viết `ppu.sv`: một bộ nhân 32 bit, pipeline theo spec 8.4.
+- [x] **Bước 4:** `RESULT: PASS`; `verilator --lint-only -Wall` không có cảnh báo mới.
+- [x] **Bước 5:** commit `feat(npu): single-lane post-processing unit`.
 
 ### Task 4: PPU trong `mac_engine`, port B ghi được
 
@@ -122,25 +138,27 @@ module ppu (
 
 **Giao tiếp tạo ra:** `npu_op_e` rộng 3 bit, `OP_STR = 3'd4`; `ST_ERR_PARAM = 12`; `mac_engine` thêm `output logic b_we`, `output logic [127:0] b_wdata`; `dtcm_dp` thêm hai ngõ vào cùng tên.
 
-- [ ] **Bước 1: viết test hỏng.**
+- [x] **Bước 1: viết test hỏng.**
   - `dtcm_dp_tb`: port B ghi quad rồi port A đọc đủ 4 word; port A ghi word khác trong cùng chu kỳ không bị mất.
   - `mac_engine_tb`: `t_str_layout`, `t_str_errors`, `t_str_keeps_acc` (như Task 2); `t_str_param_addr_not_k` (tham số ở `DTCM_BASE + 0x800` không gây `err_k`); `t_str_then_ldi` (LDI đọc đúng quad vừa ghi, hai lệnh liền nhau trong FIFO); `t_str_latency` (≤ 32 chu kỳ); 500 lệnh trộn ngẫu nhiên so với `npu_ref`, so cả nội dung DTCM.
-- [ ] **Bước 2:** `make -C sim/verilator test_dtcm_dp test_mac_engine` → hỏng.
-- [ ] **Bước 3:** cài đặt. FSM thêm các trạng thái đọc tham số, chờ PPU, ghi. Mở rộng `ERR_W` và `ST_ERR_MASK` cho bit 12.
-- [ ] **Bước 4:** thêm assertion: không có `b_we` cùng lúc với một lần đọc port B; `b_we` chỉ ở trạng thái ghi; `STORE_RESULT` về IDLE trong 32 chu kỳ. Assertion A-MAC-3 và A-MAC-5 phải nói rõ chúng áp dụng cho lệnh nào.
-- [ ] **Bước 5:** 21 test cũ và test mới đều PASS, `t_latency` của lệnh cũ không đổi.
+- [x] **Bước 2:** `make -C sim/verilator test_dtcm_dp test_mac_engine` → hỏng.
+- [x] **Bước 3:** cài đặt. FSM thêm các trạng thái đọc tham số, chờ PPU, ghi. Mở rộng `ERR_W` và `ST_ERR_MASK` cho bit 12.
+- [x] **Bước 4:** thêm assertion: không có `b_we` cùng lúc với một lần đọc port B; `b_we` chỉ ở trạng thái ghi; `STORE_RESULT` về IDLE trong 32 chu kỳ. Assertion A-MAC-3 và A-MAC-5 phải nói rõ chúng áp dụng cho lệnh nào.
+- [x] **Bước 5:** 21 test cũ và test mới đều PASS, `t_latency` của lệnh cũ không đổi.
 - [ ] **Bước 6:** `python run.py --target mac_regress` → 0 lỗi cho bốn lệnh cũ.
-- [ ] **Bước 7:** commit `feat(npu): STORE_RESULT through the PPU`.
+- [x] **Bước 7:** commit `feat(npu): STORE_RESULT through the PPU`.
 
 ### Task 5: core và model của core (Tấn)
 
-**File:** sửa `rtl/core/RISC_V_Top.v`, `rtl/core/StageMemory/StageMemory_Top.v`, `rtl/top/{npu_stub,core_tb_top}.sv`, `model/c/rv_iss.c/.h`, `model/c/tests/test_rv_iss.c`, `tools/rv32i_check/{run,tests_custom,test_refiss}.py`, `docs/core_isa.md`.
+**File:** sửa `rtl/core/RISC_V_Top.v`, `rtl/core/StageMemory/StageMemory_Top.v`, `rtl/top/{npu_stub,core_tb_top,npu_top}.sv`, `tb/directed/npu_top_chk.sv`, `model/c/rv_iss.c/.h`, `model/c/tests/test_rv_iss.c`, `tools/rv32i_check/{run,tests_custom,test_refiss}.py`, `docs/core_isa.md`.
 
 **Giao tiếp:** `cmd_op` rộng 3 bit. funct3 `100` → `cmd_op` = 4, `cmd_addr` = rs1, `cmd_k` = rs2. funct3 `101`, `110`, `111` → `cmd_op` = 3.
 
 - [ ] **Bước 1:** đổi kỳ vọng của funct3 `100` theo spec 8.3 trong các test (đây là đổi spec, không phải nới test), thêm `custom_store_result_push` và test hazard: `rs1`, `rs2` vừa được tính ở 1, 2, 3 lệnh trước và ngay sau một lệnh load.
 - [ ] **Bước 2:** `python tools/rv32i_check/run_all.py` → các test đó hỏng.
 - [ ] **Bước 3:** cài đặt. `Control.v` và `Hazard_Unit.v` dự kiến không phải sửa.
+  - **Bẫy:** dây `cmd_op` trong `npu_top.sv` và cổng `cmd_op`, thanh ghi `p_op` trong `npu_top_chk.sv` vẫn rộng 2 bit. Nếu chỉ mở rộng core, mã 4 bị cắt thành 0, tức là `LOAD_WEIGHT`. Đổi cả ba sang `CMD_OP_W` và bỏ phép ép kiểu ở `u_mac_engine`.
+  - Trong `core_tb_top.sv`, nối `b_we` và `b_wdata` của `dtcm_dp` về 0.
 - [ ] **Bước 4:** `run_all.py`, `make -C model/c test`, `make -C model/c xcheck` → PASS.
 - [ ] **Bước 5:** commit `feat(core): push STORE_RESULT`.
 

@@ -485,8 +485,8 @@ static uint8_t get_byte(uint32_t byte_addr)
     return (uint8_t)(npu_ref_mem_read(widx(byte_addr & ~3u)) >> (8 * (byte_addr & 3u)));
 }
 
-/* Byte 4j + i of the destination quad holds neuron i of image j: the hand case has 16 different
- * accumulators and 4 different biases, so swapping i and j changes the result. */
+/* Byte 4j + i of the destination quad holds neuron i of image j: the hand case is
+ * asymmetric and the 4 biases differ, so swapping i and j changes the result. */
 static void test_str_layout(void)
 {
     static const uint32_t bias[4] = { 10, 20, 30, 40 };

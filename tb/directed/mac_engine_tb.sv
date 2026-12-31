@@ -1034,8 +1034,8 @@ module mac_engine_tb #(
         mem_write(a + 28, 32'd0);
     endtask
 
-    // The hand case has 16 different accumulators; with four different biases every byte position is
-    // told apart. {image 3, 2, 1, 0}, neuron 3 in the top byte: (acc + bias + 1) >> 1, clamped, by hand
+    // The hand case is asymmetric (no row equals a column); with four different biases a swap of i and j
+    // changes the quad. {image 3, 2, 1, 0}, neuron 3 in the top byte: (acc + bias + 1) >> 1, clamped, by hand
     // (the same numbers as test_str_layout in model/c/tests/test_npu_ref.c).
     localparam logic [31:0] STR_HAND [4] = '{{8'd0, 8'd79, 8'd5, 8'd10}, {8'd20, 8'd79, 8'd10, 8'd6},
                                              {8'd127, 8'd0, 8'd127, 8'd0}, {8'd127, 8'd127, 8'd12, 8'd3}};

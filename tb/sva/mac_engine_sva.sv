@@ -106,8 +106,8 @@ module mac_engine_sva
                                              $sampled(run_q) + 35'd1, $sampled(lim_now)))
     c_mac5: cover property (state == S_CHECK ##1 state != S_IDLE);
 
-    // A-MAC-6: port B is written only in STORE, never in a cycle that also reads, and always exactly once
-    // per visit to STORE (one quad per STORE_RESULT)
+    // A-MAC-6: port B is written only in STORE, never in a cycle that also reads, and never in two
+    // cycles in a row (one quad per STORE_RESULT)
     a_mac6_state: assert property (b_we |-> state == S_STORE)
         else `uvm_error("A-MAC-6", $sformatf("b_we in state %0d", $sampled(state)))
     a_mac6_excl: assert property (!(b_we && b_req))
