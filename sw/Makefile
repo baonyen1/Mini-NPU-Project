@@ -9,7 +9,7 @@ CFLAGS    := $(ARCH) -std=gnu99 -O2 -Wall -Wextra -Werror -ffreestanding -fno-bu
 # --no-relax: nothing sets gp, so no gp-relative addressing. -lgcc: helpers the compiler may call.
 LDFLAGS   := -nostdlib -nostartfiles -Wl,-T,link.ld -Wl,--no-relax -Wl,--fatal-warnings
 TEST      ?= hello
-TESTS     := hello boot boot_fail
+TESTS     := hello boot boot_fail npu_h_encodings npu_driver
 COMMON    := crt0.S link.ld $(wildcard *.h)
 
 .PHONY: all test clean

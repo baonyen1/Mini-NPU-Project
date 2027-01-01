@@ -34,6 +34,9 @@ ends_in_fail() {
 passes hello OK
 passes boot
 ends_in_fail boot_fail $(image boot_fail)
+python3 sw/tools/check_insn.py $B/npu_h_encodings/npu_h_encodings.dis > "$L/check_insn.log" && ok=1 || ok=0
+report $ok npu_h_encodings "$(tail -n 1 "$L/check_insn.log")" "$L/check_insn.log"
+passes npu_driver
 
 if [ $status = 0 ]; then echo "SW TESTS: PASS"; else echo "SW TESTS: FAIL"; fi
 exit $status
