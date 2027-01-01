@@ -38,5 +38,24 @@ python3 sw/tools/check_insn.py $B/npu_h_encodings/npu_h_encodings.dis > "$L/chec
 report $ok npu_h_encodings "$(tail -n 1 "$L/check_insn.log")" "$L/check_insn.log"
 passes npu_driver
 
+# ---- network firmware --------------------------------------------------------------------------------
+# requant.h on the PC against the golden model
+python3 sw/tests/host/gen_vectors.py > "$B/host/vectors.txt" && "$B/host/test_requant" < "$B/host/vectors.txt" > "$L/requant.log" && ok=1 || ok=0
+report $ok requant "$(tail -n 1 "$L/requant.log")" "$L/requant.log"
+
+# a mistake in the DTCM image must end in FAIL, before the firmware reports any result (BATCH_DONE)
+python3 model/py/pack_weights.py --net mnist --images 4 --out "$B/mnist4" > "$L/pack.log" 2>&1 || { cat "$L/pack.log"; exit 1; }
+NET=+ITCM=$B/net/read.itcm.hex
+ends_in_fail no_network $NET                                          # DTCM all 0
+sed '6s/.*/00000006/' "$B/mnist4/dtcm.hex" > "$B/mnist4/bad_k.hex"    # layer 0, field K = 6: word 5, line 6
+ends_in_fail bad_k $NET "+DTCM=$B/mnist4/bad_k.hex"
+for t in no_network bad_k; do
+    grep -q "^BATCH_DONE" "$L/$t.log" && report 0 $t "reported results before the error"
+done
+
+# whole networks against the golden logits
+FW=$B/net bash tb/net/run_nets.sh verilator | tee "$L/nets.log"
+grep -q "^NETS: PASS" "$L/nets.log" || status=1
+
 if [ $status = 0 ]; then echo "SW TESTS: PASS"; else echo "SW TESTS: FAIL"; fi
 exit $status

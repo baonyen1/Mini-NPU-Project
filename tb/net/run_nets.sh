@@ -4,10 +4,12 @@
 #   bash tb/net/run_nets.sh questa          Git Bash or Linux, vlog/vsim on PATH
 # MNIST_IMAGES  number of MNIST images. Default: 1000 if data/MNIST/raw holds the test set, else the 100 of
 #               the export. Up to 10000.
+# FW            directory of read.itcm.hex and cpu.itcm.hex. Default: the verification firmware tb/net/fw;
+#               `make -C sw test` passes the product firmware, sw/build/net.
 # Every run must end as expected, or the script exits with 1. Logs: build/nets/logs.
 set -u
 cd "$(dirname "$0")/../.."
-SIM=${1:-verilator}; B=build/nets; L=$B/logs; FW=tb/net/fw; status=0
+SIM=${1:-verilator}; B=build/nets; L=$B/logs; FW=${FW:-tb/net/fw}; status=0
 mkdir -p "$L"
 PY=$(command -v python3 || command -v python) || { echo "run_nets.sh: no python"; exit 1; }
 RAW=data/MNIST/raw
