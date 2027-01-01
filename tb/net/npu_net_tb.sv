@@ -175,6 +175,10 @@ module npu_net_tb;
                 break;
             end
             check_batch(order[i], bad, right);
+            if (dut.u_dtcm.peek(WORD_ADDR_W'(ctl_w)) !== 32'd0) begin   // a slower host would be overrun
+                $display("npu_net_tb: batch %0d of %s: the firmware did not take the mailbox back to 0", order[i], dir);
+                bad_total++;
+            end
             c = dut.u_dtcm.peek(WORD_ADDR_W'(ctl_w + 1));
             cyc_sum  += 64'(c);
             if (c < cyc_min) cyc_min = c;

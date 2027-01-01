@@ -1,6 +1,6 @@
 # Network image in the DTCM
 
-How a network is laid out in the DTCM, so that one firmware runs every network (spec 2026-12-23, D27 and W3). Writer: `model/py/pack_weights.py`. Readers: `tb/net/fw/net.h` (firmware) and `tb/net/npu_net_tb.sv` (testbench). Change all of them together.
+How a network is laid out in the DTCM, so that one firmware runs every network (spec 2026-12-23, D27 and W3). Writer: `model/py/pack_weights.py`. Readers: `sw/net/net.h` (firmware), `tb/net/fw/net.h` (verification firmware) and `tb/net/npu_net_tb.sv` (testbench). Change all of them together.
 
 **Status:** proposed by plan 2027-01-01, Task 7, and implemented on 2027-01-01 by Claude at Bảo's request. Tấn has not reviewed it yet; his product firmware (`sw/net`, Task 8) can use it as it is or ask for changes.
 

@@ -13,11 +13,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install simulators, RISC-V binutils and Python packages
+      - name: Install simulators, RISC-V tools and Python packages
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends iverilog verilator g++ make \
-              binutils-riscv64-unknown-elf python3-numpy python3-pytest
+              binutils-riscv64-unknown-elf gcc-riscv64-unknown-elf python3-numpy python3-pytest
 
       # MNIST: the 100 images of the committed export (the runner has no data/MNIST); 1000 images run locally
       - name: check_all
@@ -31,6 +31,7 @@ jobs:
           path: |
             out/check_all/
             build/nets/logs/
+            sw/build/logs/
             sim/verilator/build/top_logs/
 
       - name: Keep the core programs on failure

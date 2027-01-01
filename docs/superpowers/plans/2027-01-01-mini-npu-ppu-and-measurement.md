@@ -56,7 +56,8 @@ Claude viết Task 2, 3, 4 theo yêu cầu của Bảo, trên nhánh `feat/ppu`.
 | 5 (Tấn) | Chưa bắt đầu. Bản vá tham khảo 4 dòng RTL đã chạy thử được, xem báo cáo |
 | 7 | Xong |
 | 9 | Xong trên Verilator, dùng firmware kiểm thử `tb/net/fw` |
-| 6, 8, 10 | Chưa bắt đầu |
+| 8 (Tấn) | Claude viết bản A và B theo yêu cầu của Bảo, nhánh `feat/firmware`, plan `2027-01-01-mini-npu-firmware.md`; Tấn chưa review. Bản C chờ Task 5, 6 |
+| 6, 10 | Chưa bắt đầu |
 
 **Không chạy `tools/finish_task.*` khi đang ở `feat/ppu`:** script push thẳng lên `main`.
 

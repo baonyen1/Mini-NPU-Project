@@ -28,10 +28,10 @@ build/$(1)/itcm.hex: build/$(1)/$(1).elf tools/mkhex.py
 endef
 $(foreach t,$(TESTS),$(eval $(call TEST_RULE,$(t))))
 
-# ---- network firmware: one program, VARIANT_READ uses the engine -----------------------------------------
+# ---- network firmware: one program in two variants: read uses the engine, cpu does not -------------------------------------
 # It must fit in .text and .bss. The testbench loads the network over the whole DTCM, so constants or initial
 # values of variables would be lost; --require-no-data stops the build if there are any.
-VARIANTS := read
+VARIANTS := read cpu
 
 build/net/%.elf: net/main.c net/net.h net/requant.h $(COMMON)
 	mkdir -p $(@D)

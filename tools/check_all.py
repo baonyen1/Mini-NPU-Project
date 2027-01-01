@@ -42,6 +42,8 @@ def checks(sim, d1):
             ('engine', 'mac_engine_tb against npu_ref, with assertions', V + ['test_mac_engine'], {}),
             ('programs', 'assembly programs on npu_top, with assertions', V + ['test_npu_top'], {}),
             ('nets', 'MNIST and person_crop on npu_top against the golden logits', V + ['test_nets'], {}),
+            ('firmware', 'sw/: boot, driver, and both networks with the product firmware (needs the RISC-V gcc)',
+             ['make', '-C', 'sw', 'test'], {}),
         ]
         if d1:
             rtl.append(('engine_d1', 'mac_engine_tb with clock gating', V + ['test_mac_engine_d1'], {}))

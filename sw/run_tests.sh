@@ -43,6 +43,11 @@ passes npu_driver
 python3 sw/tests/host/gen_vectors.py > "$B/host/vectors.txt" && "$B/host/test_requant" < "$B/host/vectors.txt" > "$L/requant.log" && ok=1 || ok=0
 report $ok requant "$(tail -n 1 "$L/requant.log")" "$L/requant.log"
 
+# the program must not know any network: no layer sizes, no address behind the start of the DTCM
+ok=1; for f in sw/net/main.c sw/net/requant.h; do gcc -fpreprocessed -E -P "$f"; done |    # without comments
+    grep -nE "\b(784|576|256|64|32|10)\b|0x0004[0-9a-fA-F]*[1-9a-fA-F]" > "$L/no_sizes.log" && ok=0
+report $ok no_network_sizes "no layer size or network address in sw/net" "$L/no_sizes.log"
+
 # a mistake in the DTCM image must end in FAIL, before the firmware reports any result (BATCH_DONE)
 python3 model/py/pack_weights.py --net mnist --images 4 --out "$B/mnist4" > "$L/pack.log" 2>&1 || { cat "$L/pack.log"; exit 1; }
 NET=+ITCM=$B/net/read.itcm.hex
