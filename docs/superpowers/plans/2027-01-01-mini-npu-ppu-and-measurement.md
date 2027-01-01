@@ -16,7 +16,7 @@
 - Engine 4×4×4, int8, bốn lệnh cũ: không đổi mã hóa, ngữ nghĩa hay số chu kỳ.
 - `y = clamp((((acc + bias) mod 2^32) × M mod 2^32 + 2^(S−1)) >>> S, 0, 127)`, phép cộng làm tròn cũng mod 2^32.
 - Mã C không chứa địa chỉ hay kích thước riêng của mạng nào.
-- `main` luôn nộp được. PPU nằm trên nhánh `feat/ppu` cho đến khi qua Task 6. Quy định của repo là push thẳng `main`, nên hai bạn cần đồng ý ngoại lệ này.
+- `main` luôn nộp được. PPU và firmware đã vào `main` ngày 2027-01-01 theo yêu cầu của Bảo, trước Task 6; core chưa phát được `STORE_RESULT` nên phần PPU chưa được dùng.
 - Không sửa file của track kia; không sửa giá trị kỳ vọng để test qua.
 
 ## Thứ tự và người làm
@@ -56,10 +56,8 @@ Claude viết Task 2, 3, 4 theo yêu cầu của Bảo, trên nhánh `feat/ppu`.
 | 5 (Tấn) | Chưa bắt đầu. Bản vá tham khảo 4 dòng RTL đã chạy thử được, xem báo cáo |
 | 7 | Xong |
 | 9 | Xong trên Verilator, dùng firmware kiểm thử `tb/net/fw` |
-| 8 (Tấn) | Claude viết bản A và B theo yêu cầu của Bảo, nhánh `feat/firmware`, plan `2027-01-01-mini-npu-firmware.md`; Tấn chưa review. Bản C chờ Task 5, 6 |
+| 8 (Tấn) | Claude viết bản A và B theo yêu cầu của Bảo, plan `2027-01-01-mini-npu-firmware.md`; Tấn chưa review. Bản C chờ Task 5, 6 |
 | 6, 10 | Chưa bắt đầu |
-
-**Không chạy `tools/finish_task.*` khi đang ở `feat/ppu`:** script push thẳng lên `main`.
 
 Xong mỗi task thì viết một báo cáo trong `docs/reports/` bằng documentation subagent (CLAUDE.md mục 9).
 
@@ -172,7 +170,7 @@ module ppu (
 
 - [ ] **Bước 1:** viết `t_store_result`: tính một tile, `STORE_RESULT`, `LOAD_INPUT` từ chính địa chỉ đích, `COMPUTE`, `READ_RESULT`; so 16 byte và 16 acc với giá trị tính sẵn; `npu_status` không có lỗi.
 - [ ] **Bước 2:** `bash sim/questa/run_npu_top.sh` → mọi chương trình `RESULT: PASS`, chu kỳ của test cũ không đổi.
-- [ ] **Bước 3:** gộp `feat/ppu` vào `main`, commit `test(top): STORE_RESULT end to end`.
+- [ ] **Bước 3:** commit `test(top): STORE_RESULT end to end`.
 
 ### Task 7: `pack_weights.py` cho mọi mạng
 

@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-10-04-mini-npu-design.md` §6, §9; the 2026-12-23 two-workloads spec (claude.ai project) §4, 5.1; `docs/net_config.md`.
 
-**Author and owner:** the owner of `sw/` is Tấn. Claude writes this at Bảo's request (2027-01-01), on branch `feat/firmware`, based on `feat/ppu`. Tấn has not agreed to it yet; nothing goes to `main` before he has read it.
+**Author and owner:** the owner of `sw/` is Tấn. Claude writes this at Bảo's request (2027-01-01), on branch `feat/firmware`, based on `feat/ppu`. Merged to `main` on 2027-01-01 at Bảo's request; Tấn's review is still owed.
 
 ## Global Constraints
 
