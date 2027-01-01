@@ -7,6 +7,7 @@
 #define DTCM_BASE   0x00040000u         /* spec D34; the table is at the start of the DTCM */
 #define NET_MAGIC   0x4E505531u         /* first word of a valid table */
 #define NET_LAYERS  7u                  /* most layers that fit in the table */
+#define NET_KMAX    1024u               /* most inputs of one tile, the size of the engine's buffers */
 #define LAYER_LAST  1u                  /* flags, bit 0: keep the int32 results, no requantization */
 
 /* One layer: the same weights are applied at P positions, each with K inputs and n_out outputs.

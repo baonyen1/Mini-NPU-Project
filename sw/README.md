@@ -23,6 +23,8 @@ make -C sw net               # sw/build/net/{read,cpu}.itcm.hex
 make -C sw TEST=hello        # one test program of sw/tests
 ```
 
+Changing a flag on the command line (`make -C sw net CFLAGS="..."`) or in the Makefile rebuilds everything. Logs are in `sw/build/logs`.
+
 `read` uses the engine and fetches every sum with READ_RESULT. `cpu` uses the core only and is the reference for the speed-up. There is no variant with STORE_RESULT yet: the core cannot issue it (plan 2027-01-01 PPU, Task 5).
 
 ## Rules

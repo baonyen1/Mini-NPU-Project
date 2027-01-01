@@ -30,6 +30,15 @@ def section(objcopy, elf, name):
     return list(struct.unpack(f'<{len(raw) // 4}I', raw))
 
 
+def check_sections(objdump, elf):
+    """Only .text and .data reach the hex files: stop if the program needs any other section in memory."""
+    lines = subprocess.run([objdump, '-h', elf], check=True, capture_output=True, text=True).stdout.splitlines()
+    for head, flags in zip(lines, lines[1:]):                       # two lines per section: "<idx> <name> <size> ...", flags
+        name = head.split()[1:2]
+        if 'ALLOC' in flags and name[0] not in ('.text', '.data', '.bss'):
+            sys.exit(f'{elf}: section {name[0]} would not be loaded into any memory')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('elf')
@@ -39,6 +48,7 @@ def main():
                     'initialised variables, and write no dtcm.hex')
     ap.add_argument('--prefix', default='riscv64-unknown-elf-')
     a = ap.parse_args()
+    check_sections(a.prefix + 'objdump', a.elf)
     text, data = (section(a.prefix + 'objcopy', a.elf, s) for s in ('.text', '.data'))
     if a.require_no_data and data:
         sys.exit(f'{a.elf}: {4 * len(data)} bytes of constants or initialised variables, none are allowed here')

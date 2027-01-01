@@ -6,10 +6,11 @@
 #               the export. Up to 10000.
 # FW            directory of read.itcm.hex and cpu.itcm.hex. Default: the verification firmware tb/net/fw;
 #               `make -C sw test` passes the product firmware, sw/build/net.
-# Every run must end as expected, or the script exits with 1. Logs: build/nets/logs.
+# NET_LOGS      directory of the logs, default build/nets/logs
+# Every run must end as expected, or the script exits with 1.
 set -u
 cd "$(dirname "$0")/../.."
-SIM=${1:-verilator}; B=build/nets; L=$B/logs; FW=${FW:-tb/net/fw}; status=0
+SIM=${1:-verilator}; B=build/nets; L=${NET_LOGS:-$B/logs}; FW=${FW:-tb/net/fw}; status=0
 mkdir -p "$L"
 PY=$(command -v python3 || command -v python) || { echo "run_nets.sh: no python"; exit 1; }
 RAW=data/MNIST/raw

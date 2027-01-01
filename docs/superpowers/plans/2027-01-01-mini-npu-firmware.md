@@ -40,14 +40,14 @@
 **Interfaces, produces:**
 - `make -C sw TEST=<name>` builds `sw/build/<name>/{<name>.elf,<name>.dis,itcm.hex,dtcm.hex}`; `make -C sw test` runs everything.
 - `mkhex.py <elf> <out dir> [--objcopy <cmd>]`: `dtcm.hex` holds the data sections at `@4000` and `A5A5A5A5` in the rest of the upper half.
-- `sim.h`: `void sim_putc(char)`, `void sim_puts(const char *)`, `void sim_puthex(uint32_t)`, `void sim_batch_done(void)`, `void sim_exit(int fail)`.
+- `sim.h`: `void sim_putc(char)`, `void sim_puts(const char *)`, `void sim_puthex(uint32_t)`, `void sim_batch_done(void)`. PASS and FAIL are written by `crt0.S` from the return value of `main`.
 - `crt0.S`: `_start` at 0, calls `int main(void)`; 0 gives PASS, anything else FAIL.
 
-- [ ] **Step 1: failing tests.** `hello` prints `OK` and returns 0. `boot` returns a distinct non-zero code unless: an initialised global is right and writable, a constant table reads back, every word of a 64-word `.bss` array is 0, `sp` is 16-byte aligned and above `.bss`. `boot_fail` returns 3; the run must end in `SIM_CTRL FAIL`.
-- [ ] **Step 2:** `make -C sw test` → FAIL (no `crt0.S`).
-- [ ] **Step 3:** write the files above.
-- [ ] **Step 4:** `make -C sw test` → `SW TESTS: PASS`. Then remove the `.bss` loop in a scratch copy: `boot` must fail.
-- [ ] **Step 5:** commit `feat(sw): boot code, linker script, sim.h and test runner`.
+- [x] **Step 1: failing tests.** `hello` prints `OK` and returns 0. `boot` returns a distinct non-zero code unless: an initialised global is right and writable, a constant table reads back, every word of a 64-word `.bss` array is 0, `sp` is 16-byte aligned and above `.bss`. `boot_fail` returns 3; the run must end in `SIM_CTRL FAIL`.
+- [x] **Step 2:** `make -C sw test` → FAIL (no `crt0.S`).
+- [x] **Step 3:** write the files above.
+- [x] **Step 4:** `make -C sw test` → `SW TESTS: PASS`. Then remove the `.bss` loop in a scratch copy: `boot` must fail.
+- [x] **Step 5:** commit `feat(sw): boot code, linker script, sim.h and test runner`.
 
 ### Task 2: Driver
 
@@ -57,7 +57,7 @@
 ```c
 void     npu_load_w(uint32_t addr, uint32_t k);      /* funct3 000 */
 void     npu_load_i(uint32_t addr, uint32_t k);      /* funct3 001 */
-npu_compute(k, clr)                                  /* funct3 010, macro: clr is a literal 0 or 1 */
+void     npu_compute(uint32_t k, int clr);           /* funct3 010 */
 int32_t  npu_read(uint32_t idx);                     /* funct3 011, waits for the engine */
 uint32_t npu_errors(void);                           /* npu_status & NPU_ERR_MASK, after a drain */
 void     npu_clear_errors(void);
@@ -65,12 +65,12 @@ uint32_t csr_mcycle(void), csr_npu_busy(void), csr_minstret(void);
 ```
 `npu_store` (funct3 100) is not written here: the core cannot issue it before Task 5 of the PPU plan, so it could not be tested.
 
-- [ ] **Step 1: failing tests.**
+- [x] **Step 1: failing tests.**
   - `check_insn.py` on `npu_h_encodings`: functions whose arguments arrive in a0, a1 must contain `00b5000b`, `00b5100b`, `0005200b`, `0205200b`, `0005350b`. `two_reads` holds two READ_RESULT, one after each COMPUTE. `read_then_store` stores after the READ_RESULT.
   - `npu_driver` on `npu_top`: the 4x4, K = 4 hand case of `t_hand_4x4_k4.S`; a second COMPUTE with clr = 0 doubles it; overwriting the weights after a read changes the next result; K = 6, a misaligned and an out-of-range address each set exactly their error bit and clear again; the busy counter grows.
-- [ ] **Step 2:** `make -C sw test` → FAIL (no `npu.h`). **Step 3:** implement.
-- [ ] **Step 4:** PASS. Then drop `volatile` and the `"memory"` clobber of `npu_read` in a scratch copy: `check_insn.py` must fail.
-- [ ] **Step 5:** commit `feat(sw): engine driver and CSR access`.
+- [x] **Step 2:** `make -C sw test` → FAIL (no `npu.h`). **Step 3:** implement.
+- [x] **Step 4:** PASS. Then drop `volatile` and the `"memory"` clobber of `npu_read` in a scratch copy: `check_insn.py` must fail.
+- [x] **Step 5:** commit `feat(sw): engine driver and CSR access`.
 
 ### Task 3: Network runtime
 
@@ -78,25 +78,25 @@ uint32_t csr_mcycle(void), csr_npu_busy(void), csr_minstret(void);
 
 **Interfaces, consumes:** Tasks 1 and 2; `docs/net_config.md`. **Produces:** `make -C sw net` → `sw/build/net/{read,cpu}.itcm.hex`; `int32_t requant(int32_t acc, int32_t m, int32_t s)` in `requant.h`, usable on the host.
 
-- [ ] **Step 1: failing tests.**
+- [x] **Step 1: failing tests.**
   - host: at least 10,000 `(acc, M, S, y)` from `golden_int8.requant`, with negative values, exact halves, both clamps, `S` = 1 and 31
   - `no_network`: the network firmware with an empty network region ends in `SIM_CTRL FAIL` within 1,000 cycles
   - `bad_k`: the MNIST image with K of layer 0 set to 6 ends in FAIL
   - `FW=sw/build/net bash tb/net/run_nets.sh verilator`: the READ_RESULT runs
-- [ ] **Step 2:** → FAIL. **Step 3:** implement the `read` variant. The input of a fully connected layer (P = 1) is loaded once, before tile 0, as spec §9.3 says.
-- [ ] **Step 4:** MNIST one batch first, then all READ_RESULT runs, 0 mismatches.
-- [ ] **Step 5:** commit `feat(sw): table-driven network firmware`.
+- [x] **Step 2:** → FAIL. **Step 3:** implement the `read` variant. The input of a fully connected layer (P = 1) is loaded once, before tile 0, as spec §9.3 says.
+- [x] **Step 4:** MNIST one batch first, then all READ_RESULT runs, 0 mismatches.
+- [x] **Step 5:** commit `feat(sw): table-driven network firmware`.
 
 ### Task 4: CPU-only variant, measurement, integration
 
 **Files:** modify `sw/net/main.c`, `sw/Makefile`, `tools/check_all.py`, `.github/workflows/regression.yml`, `sw/README.md`, `docs/net_config.md`, `CLAUDE.md`, the PPU plan's status table.
 
-- [ ] **Step 1:** `run_nets.sh` with `FW=sw/build/net` → FAIL at `mnist_cpu` (no `cpu.itcm.hex`).
-- [ ] **Step 2:** implement `VARIANT_CPU`. Only the function that computes one tile differs.
-- [ ] **Step 3:** all nine runs of `run_nets.sh` → `NETS: PASS`.
-- [ ] **Step 4:** `grep -nE "784|0x0004" sw/net/*` finds nothing; add the grep to `make -C sw test`.
-- [ ] **Step 5:** `check_all.py` gets a check `firmware`; the whole `check_all.py` → `CHECK_ALL: PASS`.
-- [ ] **Step 6:** commit `feat(sw): CPU-only variant and firmware checks in check_all`.
+- [x] **Step 1:** `run_nets.sh` with `FW=sw/build/net` → FAIL at `mnist_cpu` (no `cpu.itcm.hex`).
+- [x] **Step 2:** implement `VARIANT_CPU`. Only the function that computes one tile differs.
+- [x] **Step 3:** all nine runs of `run_nets.sh` → `NETS: PASS`.
+- [x] **Step 4:** `grep -nE "784|0x0004" sw/net/*` finds nothing; add the grep to `make -C sw test`.
+- [x] **Step 5:** `check_all.py` gets a check `firmware`; the whole `check_all.py` → `CHECK_ALL: PASS`.
+- [x] **Step 6:** commit `feat(sw): CPU-only variant and firmware checks in check_all`.
 
 ### After the last task
 

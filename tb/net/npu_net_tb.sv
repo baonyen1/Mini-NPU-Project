@@ -117,13 +117,15 @@ module npu_net_tb;
     // falling edge sees each store exactly once, and the DTCM has already taken every older store.
     localparam int EV_NONE = 0, EV_BATCH = 1, EV_PASS = 2, EV_FAIL = 3, EV_TIMEOUT = 4;
 
-    task automatic wait_event(input int unsigned limit, output int ev);
-        int unsigned n;
-        ev = EV_NONE;
-        n  = 0;
+    // n and n_busy: clock cycles, and cycles in which the engine was busy, until the event
+    task automatic wait_event(input int unsigned limit, output int ev, output int unsigned n, output int unsigned n_busy);
+        ev     = EV_NONE;
+        n      = 0;
+        n_busy = 0;
         while (ev == EV_NONE) begin
             @(negedge clk);
             n++;
+            if (dut.u_mac_engine.busy === 1'b1) n_busy++;
             if (mmio_we === 1'b1 && mmio_addr == SIM_CTRL) begin
                 case (mmio_wdata)
                     32'h10:  ev = EV_BATCH;
@@ -162,13 +164,13 @@ module npu_net_tb;
         int unsigned     bad, right;
         int              ev;
         longint unsigned cyc_sum, busy_sum, ins_sum;
-        int unsigned     cyc_min, cyc_max, c;
+        int unsigned     cyc_min, cyc_max, c, b, ins, n, n_busy;
         ev = EV_NONE; bad = 0; right = 0; cyc_sum = 0; busy_sum = 0; ins_sum = 0; cyc_min = '1; cyc_max = 0;
         load_net(dir);
         repeat (5) @(posedge clk);
         @(negedge clk) rst_n = 1'b1;
         for (int unsigned i = 0; i < n_total; i++) begin
-            wait_event(timeout_cyc, ev);
+            wait_event(timeout_cyc, ev, n, n_busy);
             if (ev != EV_BATCH) begin
                 $display("npu_net_tb: batch %0d of %s: %s", order[i], dir, ev == EV_TIMEOUT ? "TIMEOUT" : "the firmware stopped early");
                 bad_total++;
@@ -183,15 +185,24 @@ module npu_net_tb;
             cyc_sum  += 64'(c);
             if (c < cyc_min) cyc_min = c;
             if (c > cyc_max) cyc_max = c;
-            busy_sum += 64'(dut.u_dtcm.peek(WORD_ADDR_W'(ctl_w + 2)));
-            ins_sum  += 64'(dut.u_dtcm.peek(WORD_ADDR_W'(ctl_w + 3)));
+            b   = dut.u_dtcm.peek(WORD_ADDR_W'(ctl_w + 2));
+            ins = dut.u_dtcm.peek(WORD_ADDR_W'(ctl_w + 3));
+            busy_sum += 64'(b);
+            ins_sum  += 64'(ins);
+            // The firmware measures itself, so its numbers are checked against the clock: outside its measurement lie
+            // only the hand-over (50 cycles allowed) and, in the first batch, boot and the check of the table (300).
+            if (c > n || n - c > (i == 0 ? 300 : 50) || b != n_busy || ins == 0 || ins > c) begin
+                $display("npu_net_tb: batch %0d of %s: firmware reports cycles=%0d busy=%0d instret=%0d, testbench counted %0d cycles, %0d busy",
+                         order[i], dir, c, b, ins, n, n_busy);
+                bad_total++;
+            end
             if (i + 1 < n_total) begin
                 put_images(order[i + 1]);
                 dut.u_dtcm.poke(WORD_ADDR_W'(ctl_w), 32'd1);
             end else dut.u_dtcm.poke(WORD_ADDR_W'(ctl_w), 32'd2);
         end
         // the firmware ends with PASS, or FAIL if npu_status shows an error
-        if (ev == EV_BATCH) wait_event(1000, ev);
+        if (ev == EV_BATCH) wait_event(1000, ev, n, n_busy);
         if (ev != EV_PASS) begin
             $display("npu_net_tb: %s: no SIM_CTRL PASS from the firmware", dir);
             bad_total++;

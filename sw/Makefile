@@ -12,11 +12,16 @@ CFLAGS    := $(ARCH) -std=gnu99 -O2 -Wall -Wextra -Werror -ffreestanding -fno-bu
 LDFLAGS   := -nostdlib -nostartfiles -Wl,-T,link.ld -Wl,--no-relax -Wl,--fatal-warnings
 TEST      ?= hello
 TESTS     := hello boot boot_fail npu_h_encodings npu_driver
-COMMON    := crt0.S link.ld $(wildcard *.h)
+COMMON    := crt0.S link.ld $(wildcard *.h) build/flags
 
-.PHONY: all net test clean
+.PHONY: all net test clean FORCE
 .SECONDARY:
 all: build/$(TEST)/itcm.hex
+
+# build/flags changes only when the compiler or its flags do, so that changing them rebuilds everything
+build/flags: FORCE
+	@mkdir -p build
+	@echo '$(CC) $(CFLAGS) $(LDFLAGS) $(HOSTCC)' | cmp -s - $@ || echo '$(CC) $(CFLAGS) $(LDFLAGS) $(HOSTCC)' > $@
 
 define TEST_RULE
 build/$(1)/$(1).elf: tests/$(1)/main.c $(COMMON)
@@ -43,7 +48,7 @@ build/net/%.itcm.hex: build/net/%.elf tools/mkhex.py
 
 net: $(VARIANTS:%=build/net/%.itcm.hex)
 
-build/host/test_requant: tests/host/test_requant.c net/requant.h
+build/host/test_requant: tests/host/test_requant.c net/requant.h build/flags
 	mkdir -p $(@D)
 	$(HOSTCC) -std=gnu99 -O1 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover -o $@ $<
 

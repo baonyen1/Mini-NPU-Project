@@ -2,7 +2,7 @@
 
 How a network is laid out in the DTCM, so that one firmware runs every network (spec 2026-12-23, D27 and W3). Writer: `model/py/pack_weights.py`. Readers: `sw/net/net.h` (firmware), `tb/net/fw/net.h` (verification firmware) and `tb/net/npu_net_tb.sv` (testbench). Change all of them together.
 
-**Status:** proposed by plan 2027-01-01, Task 7, and implemented on 2027-01-01 by Claude at Bảo's request. Tấn has not reviewed it yet; his product firmware (`sw/net`, Task 8) can use it as it is or ask for changes.
+**Status:** proposed by plan 2027-01-01, Task 7, written by Claude at Bảo's request and used by both firmwares. Tấn, who owns `sw/`, has not reviewed it yet.
 
 All fields are 32-bit little-endian words. All addresses are byte addresses in the core's memory map. Every block starts at a multiple of 16. The network starts at `DTCM_BASE` (`0x0004_0000`) and must end below `0x0005_0000`; the stack grows down from `0x0006_0000`.
 
@@ -39,7 +39,7 @@ Weights, inputs and int8 results use the quad format of spec §6.2, so the outpu
 | 8 | `busy` | firmware | `npu_busy_cyc` difference |
 | 12 | `instret` | firmware | `minstret` difference |
 
-Sequence of a batch: the firmware runs the layers, writes the three counters, stores `0x10` (BATCH_DONE) to SIM_CTRL and polls `mailbox`. The testbench checks the logits, writes the next inputs and then the mailbox. After the last batch the firmware stores 1 (PASS) to SIM_CTRL, or 2 if `npu_status` has an error bit.
+Sequence of a batch: the firmware runs the layers, writes the three counters, stores `0x10` (BATCH_DONE) to SIM_CTRL and polls `mailbox`. The testbench checks the logits, writes the next inputs and then the mailbox. After the last batch the firmware stores 1 (PASS) to SIM_CTRL. `sw/net` stores 2 (FAIL) at once, before BATCH_DONE, if the table is invalid (wrong `magic`, `n_layers`, `P`, `K` or `n_out`) or if `npu_status` has an error bit after a batch; `tb/net/fw` checks `npu_status` only at the end.
 
 ## Files written by `pack_weights.py`
 

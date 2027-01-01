@@ -44,22 +44,43 @@ python3 sw/tests/host/gen_vectors.py > "$B/host/vectors.txt" && "$B/host/test_re
 report $ok requant "$(tail -n 1 "$L/requant.log")" "$L/requant.log"
 
 # the program must not know any network: no layer sizes, no address behind the start of the DTCM
-ok=1; for f in sw/net/main.c sw/net/requant.h; do gcc -fpreprocessed -E -P "$f"; done |    # without comments
-    grep -nE "\b(784|576|256|64|32|10)\b|0x0004[0-9a-fA-F]*[1-9a-fA-F]" > "$L/no_sizes.log" && ok=0
-report $ok no_network_sizes "no layer size or network address in sw/net" "$L/no_sizes.log"
+for f in sw/net/main.c sw/net/requant.h; do gcc -fpreprocessed -E -P "$f"; done > "$L/no_sizes.log"      # no comments
+ok=0; grep -q "int main" "$L/no_sizes.log" && ok=1
+grep -nE "\b(784|576|256|64|32|10)[uUlL]*\b|\b0x0*4[0-9a-fA-F]{4}[uUlL]*\b" "$L/no_sizes.log" && ok=0
+report $ok no_network_sizes "no layer size or network address in sw/net"
 
-# a mistake in the DTCM image must end in FAIL, before the firmware reports any result (BATCH_DONE)
+# Mistakes in the DTCM image must end in FAIL before the firmware reports a result (BATCH_DONE). Each image
+# differs from the good one in one word only, and the good one is tried first.
 python3 model/py/pack_weights.py --net mnist --images 4 --out "$B/mnist4" > "$L/pack.log" 2>&1 || { cat "$L/pack.log"; exit 1; }
-NET=+ITCM=$B/net/read.itcm.hex
-ends_in_fail no_network $NET                                          # DTCM all 0
-sed '6s/.*/00000006/' "$B/mnist4/dtcm.hex" > "$B/mnist4/bad_k.hex"    # layer 0, field K = 6: word 5, line 6
-ends_in_fail bad_k $NET "+DTCM=$B/mnist4/bad_k.hex"
-for t in no_network bad_k; do
-    grep -q "^BATCH_DONE" "$L/$t.log" && report 0 $t "reported results before the error"
-done
+GOOD=$B/mnist4/dtcm.hex
+simulate "$L/good_table.log" "+ITCM=$B/net/read.itcm.hex" "+DTCM=$GOOD" +TIMEOUT_CYC=30000
+ok=0; grep -q "^BATCH_DONE" "$L/good_table.log" && ok=1
+report $ok good_table "BATCH_DONE" "$L/good_table.log"
+
+# bad_table <name> <word> <value, 8 hex digits> [variant]
+bad_table() {
+    local name=$1 log=$L/$1.log img=$B/mnist4/$1.hex
+    sed "$(($2 + 1))s/.*/$3/" "$GOOD" > "$img"
+    cmp -s "$GOOD" "$img" && { report 0 "$name" "the image was not changed"; return; }
+    ends_in_fail "$name" "+ITCM=$B/net/${4:-read}.itcm.hex" "+DTCM=$img"
+    grep -q "^BATCH_DONE" "$log" && report 0 "$name" "reported results before the error"
+}
+bad_table bad_magic    0 00000000
+bad_table no_layers    1 00000000
+bad_table many_layers  1 00000008
+bad_table p_zero       4 00000000       # layer 0: P, K, n_out, w are words 4 to 7
+bad_table k_zero       5 00000000
+bad_table k_6          5 00000006
+bad_table k_6_cpu      5 00000006 cpu
+bad_table k_1028       5 00000404
+bad_table n_out_zero   6 00000000
+bad_table n_out_62     6 0000003e
+# an address that only the engine can judge: the command is sent, dropped, and npu_status tells
+w=$(sed -n 8p "$GOOD"); bad_table w_misaligned 7 "$(printf %08x $((0x$w + 4)))"
+grep -q "npu_top_chk: summary .*pushes=0 " "$L/w_misaligned.log" && report 0 w_misaligned "no command reached the engine"
 
 # whole networks against the golden logits
-FW=$B/net bash tb/net/run_nets.sh verilator | tee "$L/nets.log"
+FW=$B/net NET_LOGS=$L/nets bash tb/net/run_nets.sh verilator | tee "$L/nets.log"
 grep -q "^NETS: PASS" "$L/nets.log" || status=1
 
 if [ $status = 0 ]; then echo "SW TESTS: PASS"; else echo "SW TESTS: FAIL"; fi
